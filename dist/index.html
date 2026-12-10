@@ -215,6 +215,9 @@ ol:has(+ .pl-beside) { float: left; width: 50%; margin: 0 1.5rem 0.75rem 0; }
   .pl-nopaper .pl-main { grid-template-columns: minmax(0, 1fr) 17rem; }
   .pl-nosettings .pl-main { grid-template-columns: 17rem minmax(0, 1fr); }
   .pl-nopaper.pl-nosettings .pl-main { display: block; }
+  /* what sits under the grid lines up with the grid's column: with a side panel gone, so is its margin */
+  .pl-nopaper > .pl-main ~ * { margin-left: 0; }
+  .pl-nosettings > .pl-main ~ * { margin-right: 0; }
 }
 </style>
 <style>

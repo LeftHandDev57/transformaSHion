@@ -273,3 +273,13 @@ def test_two_separate_copies_on_one_page_do_not_share_ids(browser, site):
     page.evaluate("() => window.Plotter.mount(document.querySelector('#b'), {})")
     ids = page.locator("clipPath").evaluate_all("cs => cs.map(c => c.id)")
     assert len(ids) == 2 and len(set(ids)) == 2
+
+
+def test_the_toolbar_is_one_row_under_an_embedded_grid_on_a_wide_screen(browser, site):
+    """A wide viewport with a narrow host (a side pane): no side-panel margins squeeze the toolbar into a column."""
+    page = open_embed(browser, site, dict(BASE, tools=["point", "erase"]), width=1440)
+    page.evaluate("() => { document.querySelector('#a').style.width = '560px'; }")
+    tops = page.locator("#a .pl-bar:not(.pl-pbar) button:not([hidden])").evaluate_all("bs => bs.map(b => Math.round(b.getBoundingClientRect().top))")
+    assert len(tops) == 3 and len(set(tops)) == 1, tops
+    clear = page.locator("#a [data-key=clear]").bounding_box()
+    assert clear["height"] < 50                                      # "Clear All" on one line
