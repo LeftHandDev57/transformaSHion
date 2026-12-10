@@ -580,15 +580,20 @@
       /* the figure the question gives (embed option `given`): under the student's work, never erasable, never in state() */
       if (given.length) {
         var gg = s("g", { class: "pl-given", "clip-path": "url(#" + cid + ")" }, svg), gl = s("g", { class: "pl-given-labels" }, svg);
+        // a label goes right of its anchor if it fits in the drawing, else left, else as far in as it can (measured, not guessed)
+        var placeLabel = function (t, text, ax, gap) {
+          t.textContent = text;
+          var tw = 0; try { tw = t.getComputedTextLength(); } catch (x) { tw = text.length * 8; }
+          if (ax + gap + tw <= w - 2) { t.setAttribute("x", ax + gap); t.setAttribute("text-anchor", "start"); }
+          else if (ax - gap - tw >= 2) { t.setAttribute("x", ax - gap); t.setAttribute("text-anchor", "end"); }
+          else { t.setAttribute("x", Math.max(2, w - 2 - tw)); t.setAttribute("text-anchor", "start"); }
+        };
         var inside = function (x, y) { return [Math.max(M + 4, Math.min(w - M - 4, x)), Math.max(M + 12, Math.min(hgt - M - 4, y))]; };
         given.forEach(function (gv) {
           var col = colorOf(gv.color), st = "--pl-gc:" + col, cls = "pl-g pl-g-" + gv.kind + (gv.dashed ? " pl-dashed" : ""), a, b;
           if (gv.kind === "point" && gv.at) {
             s("circle", { class: cls, style: st, cx: X(gv.at[0]), cy: Y(gv.at[1]), r: 5 }, gg);
-            if (gv.label) {
-              var right = X(gv.at[0]) < w - M - 60, at = inside(X(gv.at[0]) + (right ? 9 : -9), Y(gv.at[1]) - 9);
-              s("text", { class: "pl-glbl", style: st, x: at[0], y: at[1], "text-anchor": right ? "start" : "end" }, gl).textContent = gv.label;
-            }
+            if (gv.label) placeLabel(s("text", { class: "pl-glbl", style: st, y: inside(0, Y(gv.at[1]) - 9)[1] }, gl), gv.label, X(gv.at[0]), 9);
           } else if (gv.kind === "segment" && gv.from && gv.to) {
             s("line", { class: cls, style: st, x1: X(gv.from[0]), y1: Y(gv.from[1]), x2: X(gv.to[0]), y2: Y(gv.to[1]) }, gg);
           } else if (gv.kind === "line" && gv.through && gv.through.length === 2) {
@@ -598,8 +603,7 @@
           } else if (gv.kind === "polygon" && gv.pts && gv.pts.length) {
             s("polygon", { class: cls, style: st, points: gv.pts.map(function (q) { return X(q[0]) + "," + Y(q[1]); }).join(" ") }, gg);
           } else if (gv.kind === "text" && gv.at && gv.text) {
-            var tp = inside(X(gv.at[0]), Y(gv.at[1]));
-            s("text", { class: "pl-glbl", style: st, x: tp[0], y: tp[1], "text-anchor": X(gv.at[0]) > w - M - 40 ? "end" : "start" }, gl).textContent = gv.text;
+            placeLabel(s("text", { class: "pl-glbl", style: st, y: inside(0, Y(gv.at[1]))[1] }, gl), gv.text, X(gv.at[0]), 0);
           }
         });
       }

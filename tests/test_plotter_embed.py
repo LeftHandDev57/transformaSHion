@@ -301,3 +301,14 @@ def test_compact_keeps_the_paper_tools_under_the_grid_in_a_narrow_pane_on_a_wide
     page.keyboard.press("Shift+ArrowRight"); page.keyboard.press("Shift+ArrowRight")
     page.locator("#a [data-key=togrid]").click()
     assert state(page) == {"items": [{"kind": "point", "pts": [[4, 3]]}]}
+
+
+def test_given_labels_stay_inside_the_drawing(browser, site):
+    """A label goes right of its point if it fits, else left; the text at the right edge flips inward."""
+    page = open_embed(browser, site, dict(BASE, xr=[-4, 4], yr=[-6, 6], given=[
+        {"kind": "point", "at": [3, 1], "label": "Dunmore: 10 F"}, {"kind": "point", "at": [-3, -1], "label": "Alder"},
+        {"kind": "text", "at": [4, 5], "text": "Edge label"}]))
+    svg = page.locator("#a svg.pl-svg").bounding_box()
+    for t in page.locator("#a .pl-given-labels text").all():
+        b = t.bounding_box()
+        assert b["x"] >= svg["x"] - 1 and b["x"] + b["width"] <= svg["x"] + svg["width"] + 1, t.text_content()
