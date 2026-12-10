@@ -108,7 +108,7 @@
     var preset = presets[0];
     for (var i = 0; i < presets.length; i++) if (presets[i].id === opts.preset) preset = presets[i];
     var targets = (preset.targets || (preset.target ? [preset.target] : [])).filter(function (t) { return t && t.length; });   // stays in this closure: never written to the DOM
-    var id = "pl" + (++uid);
+    var id = "pl" + (++uid) + "-" + Math.random().toString(36).slice(2, 8);   // unique even beside another copy of this file (its own counter)
     /* The embed API (all opt-in; with none of these the tool is exactly the standalone one). An app that embeds the grid in a
        question passes the figure (given), the tools it allows, and reads the student's items back (state / onChange). */
     var tools = Array.isArray(opts.tools) ? opts.tools.filter(function (k, i, a) { return DRAW.indexOf(k) >= 0 && a.indexOf(k) === i; }) : DRAW.slice();   // the first one is active

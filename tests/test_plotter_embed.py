@@ -263,3 +263,13 @@ def test_given_figure_and_picks_are_legible_in_both_themes(browser, site, theme,
     import os
     if os.environ.get("TP_SHOTS"):
         page.locator("#a").screenshot(path=os.path.join(os.environ["TP_SHOTS"], f"embed_{theme}.png"))
+
+
+def test_two_separate_copies_on_one_page_do_not_share_ids(browser, site):
+    """A page plugin's older copy and an app's copy each count grids from 1: the ids (clip paths) must still be unique."""
+    page = open_embed(browser, site, {})
+    page.evaluate("() => { delete window.Plotter; }")
+    page.add_script_tag(url=site + "/plotter.js")                     # a second, separate copy with its own counter
+    page.evaluate("() => window.Plotter.mount(document.querySelector('#b'), {})")
+    ids = page.locator("clipPath").evaluate_all("cs => cs.map(c => c.id)")
+    assert len(ids) == 2 and len(set(ids)) == 2
