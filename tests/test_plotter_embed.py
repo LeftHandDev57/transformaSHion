@@ -283,3 +283,21 @@ def test_the_toolbar_is_one_row_under_an_embedded_grid_on_a_wide_screen(browser,
     assert len(tops) == 3 and len(set(tops)) == 1, tops
     clear = page.locator("#a [data-key=clear]").bounding_box()
     assert clear["height"] < 50                                      # "Clear All" on one line
+
+
+def test_compact_keeps_the_paper_tools_under_the_grid_in_a_narrow_pane_on_a_wide_screen(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point", "erase"], paper=True, compact=True), width=1440)
+    page.evaluate("() => { document.querySelector('#a').style.width = '560px'; }")
+    page.locator("#a [data-key=paper]").click()
+    svg = page.locator("#a svg.pl-svg").bounding_box()
+    mark = page.locator("#a [data-key=mark]").bounding_box()
+    assert mark["y"] > svg["y"] + svg["height"] - 1, "the paper tools sit under the grid"
+    assert svg["width"] > 500, "no side columns take the grid's width"
+    # the paper works: mark a corner, slide it, mark the image on the grid, and the student's items include it
+    page.locator("#a [data-key=mark]").click()
+    click(page, 2, 3)
+    page.locator("#a [data-key=slide]").click()
+    page.locator("#a svg.pl-svg").focus()
+    page.keyboard.press("Shift+ArrowRight"); page.keyboard.press("Shift+ArrowRight")
+    page.locator("#a [data-key=togrid]").click()
+    assert state(page) == {"items": [{"kind": "point", "pts": [[4, 3]]}]}

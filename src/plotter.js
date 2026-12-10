@@ -128,7 +128,7 @@
 
     host.innerHTML = "";
     host.classList.add("pl-root");
-    var root_ = h("section", { class: "pl" + (usePaper ? "" : " pl-nopaper") + (useSettings ? "" : " pl-nosettings") + (embedded ? " pl-embed" : ""), "aria-label": opts.label || "Graphing grid" });
+    var root_ = h("section", { class: "pl" + (usePaper ? "" : " pl-nopaper") + (useSettings ? "" : " pl-nosettings") + (embedded ? " pl-embed" : "") + (opts.compact ? " pl-compact" : ""), "aria-label": opts.label || "Graphing grid" });
     host.appendChild(root_);
     var Hd = "h" + (opts.headingLevel || 3);
     if (opts.title !== false) {
@@ -918,7 +918,8 @@
 
     /* ---- buttons ---- */
     bar.addEventListener("click", onBtn); pbar.addEventListener("click", onBtn); side.addEventListener("click", onBtn);   // the sidebar holds the gear and its menu
-    var wide = window.matchMedia ? window.matchMedia("(min-width: 60rem)") : { matches: false };   // wide: the panel is always out (see the CSS); narrow: an overlay
+    // compact (embed option): lay out as on a narrow screen whatever the window's width, for a grid inside a narrow pane
+    var wide = opts.compact ? { matches: false } : window.matchMedia ? window.matchMedia("(min-width: 60rem)") : { matches: false };   // wide: the panel is always out (see the CSS); narrow: an overlay
     function dockSteps() {                                       // wide: the Steps card in the left sidebar holds the hint, the moves and the status, and the paper tools are a card above it; narrow: all back under the grid
       if (wide.matches) { left.appendChild(pbar); left.appendChild(movesBox); movesBox.insertBefore(hint, movesEmpty); movesBox.appendChild(status); }
       else { root_.appendChild(pbar); root_.appendChild(hint); root_.appendChild(status); root_.appendChild(movesBox); }
