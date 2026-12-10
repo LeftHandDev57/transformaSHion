@@ -943,6 +943,9 @@ ol:has(+ .pl-beside) { float: left; width: 50%; margin: 0 1.5rem 0.75rem 0; }
       s("line", { class: "pl-axis", x1: X(x0), y1: Y(ay), x2: X(x1), y2: Y(ay) }, g);
       s("line", { class: "pl-axis", x1: X(ax), y1: Y(y1), x2: X(ax), y2: Y(y0) }, g);
       var sx = U >= 16 ? 1 : U >= 9 ? 2 : 5, sy = sx, tx;
+      // a view without the origin pins an axis to the grid's edge: on the top edge its numbers go above the grid, on the right edge to its right,
+      // so they never sit on top of the other axis's numbers in the corner
+      var xTop = ay === y1 && y1 < 0, yRight = ax === x1 && x1 < 0;
       for (v = Math.ceil(x0); v <= x1; v++) s("line", { class: "pl-tickmark", x1: X(v), y1: Y(ay) - 4, x2: X(v), y2: Y(ay) + 4 }, g);
       for (v = Math.ceil(y0); v <= y1; v++) s("line", { class: "pl-tickmark", x1: X(ax) - 4, y1: Y(v), x2: X(ax) + 4, y2: Y(v) }, g);
       /* Number placement, measured at the origin corner. The origin "0" sits in the
@@ -954,15 +957,15 @@ ol:has(+ .pl-beside) { float: left; width: 50%; margin: 0 1.5rem 0.75rem 0; }
         var tstyle = "font-size:" + tickFs().toFixed(1) + "px";
         if (v === 0 && ax === 0 && ay === 0) tx = s("text", { class: "pl-tick", x: X(0) - 3, y: Y(ay) + 6, "text-anchor": "end", style: tstyle }, g);
         else if (v === 0) tx = s("text", { class: "pl-tick", x: X(v), y: Y(ay) + 22, "text-anchor": "middle", style: tstyle }, g);
-        else tx = s("text", { class: "pl-tick", x: X(v), y: Y(ay) + 22, "text-anchor": "middle", style: tstyle }, g);
+        else tx = s("text", { class: "pl-tick", x: X(v), y: xTop ? Y(ay) - 8 : Y(ay) + 22, "text-anchor": "middle", style: tstyle }, g);
         tx.textContent = v;
       }
       for (v = Math.ceil(y0); v <= y1; v++) {
-        if (v % sy !== 0 || (v === 0 && ax === 0 && ay === 0)) continue;
-        s("text", { class: "pl-tick", x: X(ax) - 3, y: Y(v) + 6, "text-anchor": "end", style: "font-size:" + tickFs().toFixed(1) + "px" }, g).textContent = v;
+        if (v % sy !== 0 || (v === 0 && ax === 0 && ay === 0) || (xTop && v === y1)) continue;   // the top corner's row belongs to the x numbers
+        s("text", { class: "pl-tick", x: yRight ? X(ax) + 6 : X(ax) - 3, y: Y(v) + 6, "text-anchor": yRight ? "start" : "end", style: "font-size:" + tickFs().toFixed(1) + "px" }, g).textContent = v;
       }
-      s("text", { class: "pl-axl", x: X(x1) - 2, y: Y(ay) - 6, "text-anchor": "end", style: "font-size:" + (tickFs() + 2).toFixed(1) + "px" }, g).textContent = "x";
-      s("text", { class: "pl-axl", x: X(ax) + 7, y: Y(y1) + 12, style: "font-size:" + (tickFs() + 2).toFixed(1) + "px" }, g).textContent = "y";
+      s("text", { class: "pl-axl", x: X(x1) - 2, y: xTop ? Y(ay) + 16 : Y(ay) - 6, "text-anchor": "end", style: "font-size:" + (tickFs() + 2).toFixed(1) + "px" }, g).textContent = "x";
+      s("text", { class: "pl-axl", x: yRight ? X(ax) - 7 : X(ax) + 7, y: xTop ? Y(y1) + (yRight ? 34 : 18) : Y(y1) + 12, "text-anchor": yRight ? "end" : "start", style: "font-size:" + (tickFs() + 2).toFixed(1) + "px" }, g).textContent = "y";
 
       /* the figure the question gives (embed option `given`): under the student's work, never erasable, never in state() */
       if (given.length) {

@@ -312,3 +312,12 @@ def test_given_labels_stay_inside_the_drawing(browser, site):
     for t in page.locator("#a .pl-given-labels text").all():
         b = t.bounding_box()
         assert b["x"] >= svg["x"] - 1 and b["x"] + b["width"] <= svg["x"] + svg["width"] + 1, t.text_content()
+
+
+@pytest.mark.parametrize("xr,yr", [([12, 25], [-24, -13]), ([-25, -12], [13, 24]), ([-25, -12], [-24, -13])])
+def test_tick_numbers_do_not_overlap_when_the_origin_is_off_the_grid(browser, site, xr, yr):
+    page = open_embed(browser, site, dict(BASE, xr=xr, yr=yr, tools=[]))
+    boxes = page.locator("#a .pl-gridg text").evaluate_all("ts => ts.map(t => { const b = t.getBBox(); return [b.x, b.y, b.width, b.height, t.textContent]; })")
+    hits = [(a[4], b[4]) for i, a in enumerate(boxes) for b in boxes[i + 1:]
+            if a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]]
+    assert hits == [], hits
