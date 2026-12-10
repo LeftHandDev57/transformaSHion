@@ -67,6 +67,29 @@ empty and nothing is pre-drawn: the student plots every figure.
 <script>Plotter.mount(document.getElementById("app"), { presets: Plotter.presets, preset: "parallel" });</script>
 ```
 
+### Embedding the plotter in a question
+
+Every option below is opt-in; without them the tool is the standalone one. The embedding app grades on its own side, so no
+option ever carries an answer.
+
+```js
+var h = Plotter.mount(el, {
+  xr: [-1, 11], yr: [-1, 8], snap: 1,              // whole-number ranges; the click and keyboard step
+  given: [                                         // the question's figure, under the student's work, never erasable, not in state()
+    { kind: "polygon", pts: [[1, 2], [4, 2], [1, 6]], color: "blue" },
+    { kind: "segment", from: [5, 0], to: [5, 7], color: "#a065df", dashed: true },
+    { kind: "line", through: [[0, 0], [1, 1]], color: "teal" },
+    { kind: "point", at: [1, 2], label: "A" }, { kind: "text", at: [5, 7], text: "Mirror" } ],
+  tools: ["point"], limits: { point: 1 },          // which draw tools show (first is active); keep only the newest N of a kind
+  picks: [{ id: "a", at: [2, 7], label: "At 2 minutes" }],   // rings to choose from: a click, or the cursor + Enter, calls onPick(id)
+  paper: false, settings: false, title: false, names: false,  // hide the paper, the grid-size menu, the heading, the A/B/C names
+  pageKeys: false,                                 // never take the page-wide shortcuts (another grid on the page keeps them)
+  onChange: function (st) { /* st.items: the student's {kind, pts} in creation order */ },
+  onPick: function (id) {},
+});
+h.state(); h.set(items); h.lock(true); h.setPick("a"); h.destroy();   // Plotter.api === 1; loading plotter.js twice is a no-op
+```
+
 Presets (`Plotter.presets`): `blank`, `triangle-mirror`, `parallel`, `kite`, `turn`. A preset is plain data:
 `{ id, title, xr, yr, note, target }` (`target` optional). On a bookSHelf page, `<div class="pl-inline"
 data-plotter-preset="parallel">` builds the grid in place and `[label](#plotter:parallel)` opens it in a dialog.

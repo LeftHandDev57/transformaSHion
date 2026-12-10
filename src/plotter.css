@@ -173,3 +173,36 @@ ol:has(+ .pl-beside) { float: left; width: 50%; margin: 0 1.5rem 0.75rem 0; }
 .pl-cfglbl { display: inline-flex; align-items: center; gap: 0.3rem; }
 .pl-menu .pl-num { width: 4.4rem; min-height: 44px; }
 .pl-cfgmsg { margin: 0; font-size: 0.85rem; min-height: 1.1em; }
+
+/* ---- embed API (opt-in options of Plotter.mount: given, tools, picks, paper/settings off, lock) ---- */
+.pl-root, .pl-overlay {
+  --pl-c-blue: #2f6db3; --pl-c-orange: #c45a12; --pl-c-teal: #1b7f7a; --pl-c-gray: #6f6c64; --pl-c-purple: #7b4bb3;
+  --pl-c-red: #b8322b; --pl-c-green: #3a7d33; --pl-c-pink: #b23a7a; --pl-c-yellow: #8a6d00;
+}
+:root[data-theme="dark"] .pl-root, :root[data-theme="dark"] .pl-overlay, [data-theme="dark"] .pl-root, [data-theme="dark"] .pl-overlay {
+  --pl-c-blue: #7fb0e8; --pl-c-orange: #f0a463; --pl-c-teal: #5cc2bb; --pl-c-gray: #b3b0a7; --pl-c-purple: #b99be6;
+  --pl-c-red: #ef8a83; --pl-c-green: #8ccf84; --pl-c-pink: #ec8fc2; --pl-c-yellow: #e6c85c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(.pl-page-themed) .pl-root, :root:not([data-theme="light"]):not(.pl-page-themed) .pl-overlay {
+    --pl-c-blue: #7fb0e8; --pl-c-orange: #f0a463; --pl-c-teal: #5cc2bb; --pl-c-gray: #b3b0a7; --pl-c-purple: #b99be6;
+    --pl-c-red: #ef8a83; --pl-c-green: #8ccf84; --pl-c-pink: #ec8fc2; --pl-c-yellow: #e6c85c;
+  }
+}
+.pl-g { stroke: var(--pl-gc); stroke-width: 2.2; fill: none; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.pl-g-point { fill: var(--pl-gc); stroke: var(--pl-bg); stroke-width: 1.5; }
+.pl-g-polygon { fill: var(--pl-gc); fill-opacity: 0.14; }
+.pl-g.pl-dashed { stroke-dasharray: 7 5; }
+.pl-glbl { fill: var(--pl-gc); font: italic 700 14px ui-serif, Georgia, serif; paint-order: stroke; stroke: var(--pl-bg); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.pl-pick { fill: transparent; stroke: var(--pl-curve); stroke-width: 2.2; cursor: pointer; }
+.pl-pick.pl-picked { fill: var(--pl-accent); fill-opacity: 0.22; stroke: var(--pl-accent); stroke-width: 3; }
+.pl-nopaper .pl-left, .pl-nopaper .pl-pbar, .pl-nopaper .pl-movesbox { display: none !important; }
+.pl-nosettings .pl-side { display: none !important; }
+.pl-embed .pl-svgholder { margin-top: 0; }
+.pl-locked .pl-svg { cursor: default; opacity: 0.92; }
+.pl-locked .pl-btn[data-locked] { opacity: 0.55; pointer-events: none; }
+@media (min-width: 60rem) {
+  .pl-nopaper .pl-main { grid-template-columns: minmax(0, 1fr) 17rem; }
+  .pl-nosettings .pl-main { grid-template-columns: 17rem minmax(0, 1fr); }
+  .pl-nopaper.pl-nosettings .pl-main { display: block; }
+}

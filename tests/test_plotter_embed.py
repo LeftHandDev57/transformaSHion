@@ -1,0 +1,265 @@
+"""The Plotter's embed API (opt-in options of Plotter.mount), driven in Chromium.
+
+An app that puts the grid inside a question (a textbook Tutor) passes the figure the question gives (`given`), the tools it
+allows, rings to choose from (`picks`), turns the paper and settings off, and reads the student's items back through
+`onChange` / `state()`. The app grades on its own server, so none of this ever carries an answer.
+"""
+import functools
+import http.server
+import json
+import threading
+from pathlib import Path
+
+import pytest
+
+sync_api = pytest.importorskip("playwright.sync_api")
+SRC = Path(__file__).resolve().parent.parent / "src"
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory):
+    d = tmp_path_factory.mktemp("embed")
+    for f in ("plotter.js", "plotter.css"):
+        (d / f).write_text((SRC / f).read_text(encoding="utf-8"), encoding="utf-8")
+    (d / "embed.html").write_text(
+        '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<link rel="stylesheet" href="plotter.css"><style>body{margin:0;padding:8px;background:#faf9f5}'
+        'html[data-theme=dark] body{background:#141413}</style></head><body>'
+        '<div id="a"></div><div id="b"></div><input id="outside">'
+        '<script src="plotter.js"></script><script>'
+        "document.documentElement.classList.add('pl-page-themed');"
+        "var q=new URLSearchParams(location.search); if(q.get('theme'))document.documentElement.setAttribute('data-theme',q.get('theme'));"
+        "window.log=[]; window.picked=[];"
+        "window.mk=function(sel,opts){opts=opts||{}; opts.onChange=function(st){window.log.push(st)}; opts.onPick=function(id){window.picked.push(id)};"
+        " window.h=window.Plotter.mount(document.querySelector(sel),opts); return true};"
+        "</script></body></html>", encoding="utf-8")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(d))
+    handler.log_message = lambda *a, **k: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as p:
+        b = p.chromium.launch()
+        yield b
+        b.close()
+
+
+FIGURE = [
+    {"kind": "polygon", "pts": [[1, 2], [4, 2], [1, 6]], "color": "blue"},
+    {"kind": "segment", "from": [5, 0], "to": [5, 7], "color": "#a065df"},
+    {"kind": "line", "through": [[0, 0], [1, 1]], "color": "teal", "dashed": True},
+    {"kind": "point", "at": [1, 2], "label": "A", "color": "blue"},
+    {"kind": "text", "at": [5, 7], "text": "Mirror", "color": "purple"},
+]
+BASE = {"xr": [-1, 11], "yr": [-1, 8], "title": False, "paper": False, "settings": False, "names": False, "pageKeys": False}
+
+
+def open_embed(browser, site, opts, sel="#a", theme=None, width=900):
+    page = browser.new_page(viewport={"width": width, "height": 900})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(site + "/embed.html" + (f"?theme={theme}" if theme else ""))
+    page.evaluate("([s, o]) => window.mk(s, o)", [sel, opts])
+    page.errors = errors
+    return page
+
+
+def px(page, x, y, sel="#a"):
+    svg = page.locator(sel + " svg.pl-svg")
+    a = {k: float(svg.get_attribute("data-" + k)) for k in ("u", "m", "xmin", "ymax")}
+    vb = svg.evaluate("e => e.viewBox.baseVal.width")
+    box = svg.bounding_box()
+    k = box["width"] / vb
+    return box["x"] + (a["m"] + (x - a["xmin"]) * a["u"]) * k, box["y"] + (a["m"] + (a["ymax"] - y) * a["u"]) * k
+
+
+def click(page, x, y, sel="#a"):
+    page.mouse.click(*px(page, x, y, sel))
+
+
+def state(page):
+    return page.evaluate("() => window.h.state()")
+
+
+def test_no_new_options_keeps_the_standalone_tool(browser, site):
+    page = open_embed(browser, site, {})
+    keys = page.locator("#a .pl-bar:not(.pl-pbar) button[data-key]").evaluate_all("bs => bs.filter(b => !b.hidden).map(b => b.dataset.key)")
+    assert keys[:5] == ["clear", "line", "point", "polygon", "erase"]
+    assert page.locator("#a .pl-title").count() == 1 and page.locator("#a .pl-keys").count() == 1
+    assert page.locator("#a [data-key=paper]").is_visible()
+    assert page.evaluate("() => window.Plotter.api") == 1
+    assert page.errors == []
+
+
+def test_the_given_figure_is_drawn_under_the_work_and_is_not_the_students(browser, site):
+    page = open_embed(browser, site, dict(BASE, given=FIGURE, tools=["point", "erase"]))
+    assert page.locator("#a .pl-given .pl-g-polygon").count() == 1
+    assert page.locator("#a .pl-given .pl-g-segment").count() == 1
+    assert page.locator("#a .pl-given .pl-g-line.pl-dashed").count() == 1
+    assert page.locator("#a .pl-given .pl-g-point").count() == 1
+    labels = page.locator("#a .pl-given-labels text").evaluate_all("ts => ts.map(t => t.textContent)")
+    assert labels == ["A", "Mirror"]
+    # the text at the top edge stays inside the grid
+    svg_box = page.locator("#a svg.pl-svg").bounding_box()
+    mirror = page.locator("#a .pl-given-labels text", has_text="Mirror").bounding_box()
+    assert mirror["y"] >= svg_box["y"] and mirror["x"] + mirror["width"] <= svg_box["x"] + svg_box["width"]
+    assert state(page) == {"items": []}
+    # the eraser on the given triangle and its corner erases nothing; a dot on its corner is the student's
+    page.locator("#a [data-key=erase]").click()
+    click(page, 1, 2); click(page, 2.5, 2)
+    assert page.locator("#a .pl-given .pl-g-polygon").count() == 1
+    page.locator("#a [data-key=point]").click()
+    click(page, 1, 2)
+    assert state(page) == {"items": [{"kind": "point", "pts": [[1, 2]]}]}
+    assert page.errors == []
+
+
+def test_tools_limit_the_toolbar_and_limits_keep_one(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"], limits={"point": 1}))
+    shown = page.locator("#a .pl-bar:not(.pl-pbar) button[data-key]").evaluate_all("bs => bs.filter(b => !b.hidden).map(b => b.dataset.key)")
+    assert shown == ["clear", "point"]
+    for p in ([2, 3], [6, 1], [9, 6]):
+        click(page, *p)
+    assert state(page) == {"items": [{"kind": "point", "pts": [[9, 6]]}]}
+    page2 = open_embed(browser, site, dict(BASE, tools=["line"], limits={"line": 1}))
+    for p in ([0, 1], [2, 5], [5, 0], [5, 7]):
+        click(page2, *p)
+    assert state(page2) == {"items": [{"kind": "line", "pts": [[5, 0], [5, 7]]}]}
+    page3 = open_embed(browser, site, dict(BASE, tools=[]))
+    assert page3.locator("#a .pl-bar:not(.pl-pbar) button[data-key]").evaluate_all("bs => bs.filter(b => !b.hidden).length") == 0
+
+
+def test_paper_settings_title_and_names_can_be_turned_off(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"]), width=1400)
+    assert page.locator("#a .pl-title").count() == 0 and page.locator("#a .pl-keys").count() == 0
+    assert not page.locator("#a [data-key=paper]").is_visible()
+    assert not page.locator("#a .pl-cfg").is_visible() and not page.locator("#a [data-key=settings]").is_visible()
+    assert not page.locator("#a .pl-movesbox").is_visible()
+    click(page, 3, 3)
+    assert page.locator("#a .pl-plbl").count() == 0                 # names: false
+    # the grid takes the width: nothing reserved for the side panels on a wide screen
+    holder = page.locator("#a .pl-svgholder").bounding_box(); main = page.locator("#a .pl-main").bounding_box()
+    assert holder["width"] > main["width"] * 0.9
+
+
+def test_on_change_fires_for_every_change_and_not_for_set(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point", "line", "polygon", "erase"]))
+    page.locator("#a [data-key=point]").click()
+    click(page, 2, 3)
+    assert page.evaluate("() => window.log.length") == 1
+    page.mouse.move(*px(page, 2, 3)); page.mouse.down(); page.mouse.move(*px(page, 6, 3), steps=6); page.mouse.up()   # drag the dot
+    assert page.evaluate("() => window.log.at(-1)") == {"items": [{"kind": "point", "pts": [[6, 3]]}]}
+    page.locator("#a [data-key=polygon]").click()
+    for p in ([1, 1], [4, 1], [1, 5], [1, 1]):
+        click(page, *p)
+    assert page.evaluate("() => window.log.at(-1).items.map(i => i.kind)") == ["point", "polygon"]
+    page.locator("#a [data-key=erase]").click()
+    click(page, 6, 3)
+    assert page.evaluate("() => window.log.at(-1).items.map(i => i.kind)") == ["polygon"]
+    page.locator("#a [data-key=clear]").click()
+    assert page.evaluate("() => window.log.at(-1)") == {"items": []}
+    n = page.evaluate("() => window.log.length")
+    page.evaluate("() => window.h.set([{kind: 'point', pts: [[0.1 + 0.2, 4]]}, {kind: 'line', pts: [[0, 0], [1, 2]]}])")
+    assert page.evaluate("() => window.log.length") == n           # set() is the app's own change: no echo
+    assert state(page) == {"items": [{"kind": "point", "pts": [[0.3, 4]]}, {"kind": "line", "pts": [[0, 0], [1, 2]]}]}
+
+
+def test_snap_and_exact_numbers(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"], snap=0.5))
+    click(page, 2.5, 3.5)
+    click(page, 7, 0.5)
+    assert state(page) == {"items": [{"kind": "point", "pts": [[2.5, 3.5]]}, {"kind": "point", "pts": [[7, 0.5]]}]}
+
+
+def test_picks_by_click_and_by_keyboard(browser, site):
+    picks = [{"id": "p", "at": [2, 7], "label": "At 2 minutes"}, {"id": "q", "at": [5, 4], "label": "At 5 minutes"}]
+    page = open_embed(browser, site, dict(BASE, tools=[], picks=picks))
+    assert page.locator("#a .pl-pick").count() == 2
+    x, y = px(page, 5, 4)
+    page.mouse.click(x + 5, y - 4)
+    assert page.evaluate("() => window.picked") == ["q"]
+    assert page.locator("#a .pl-pick.pl-picked").get_attribute("data-id") == "q"
+    page.evaluate("() => window.h.setPick('p')")
+    assert page.locator("#a .pl-pick.pl-picked").get_attribute("data-id") == "p"
+    assert page.evaluate("() => window.picked") == ["q"]           # setPick does not call onPick
+    # keyboard: focus the grid, walk the cursor from the origin to (2, 7), Enter
+    page.locator("#a svg.pl-svg").focus()
+    for _ in range(2): page.keyboard.press("ArrowRight")
+    for _ in range(7): page.keyboard.press("ArrowUp")
+    page.keyboard.press("Enter")
+    assert page.evaluate("() => window.picked") == ["q", "p"]
+    assert "Rings mark the choices" in page.locator("#a svg.pl-svg").get_attribute("aria-label")
+
+
+def test_keyboard_places_a_point(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"]))
+    page.locator("#a svg.pl-svg").focus()                             # focus from script counts as keyboard focus, like Tab
+    for _ in range(3): page.keyboard.press("ArrowRight")
+    for _ in range(4): page.keyboard.press("ArrowUp")
+    page.keyboard.press("Enter")
+    assert state(page) == {"items": [{"kind": "point", "pts": [[3, 4]]}]}
+
+
+def test_lock_blocks_pointer_and_keyboard(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point", "line"]))
+    page.evaluate("() => window.h.lock(true)")
+    click(page, 3, 3)
+    page.locator("#a svg.pl-svg").focus(); page.keyboard.press("l")
+    assert state(page) == {"items": []}
+    assert page.locator("#a [data-key=point]").get_attribute("aria-pressed") == "true"
+    page.evaluate("() => window.h.lock(false)")
+    click(page, 3, 3)
+    assert state(page) == {"items": [{"kind": "point", "pts": [[3, 3]]}]}
+
+
+def test_page_keys_go_only_to_the_standalone_grid(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point", "line"]))
+    page.evaluate("() => { window.s = window.Plotter.mount(document.querySelector('#b'), {}); }")   # a standalone grid on the same page
+    page.locator("#b [data-key=point]").click()
+    page.evaluate("() => document.activeElement.blur()")
+    page.keyboard.press("l")                                           # nothing focused: the page-wide key goes to the standalone grid
+    assert page.locator("#b [data-key=line]").get_attribute("aria-pressed") == "true"
+    assert page.locator("#a [data-key=point]").get_attribute("aria-pressed") == "true"
+    page.locator("#a [data-key=point]").click()                        # touching the embedded grid does not make it the page's target
+    page.evaluate("() => document.activeElement.blur()")
+    page.locator("#b [data-key=point]").click(); page.evaluate("() => document.activeElement.blur()")
+    page.locator("#a svg.pl-svg").click(position={"x": 5, "y": 5}); page.evaluate("() => document.activeElement.blur()")
+    page.keyboard.press("l")
+    assert page.locator("#b [data-key=line]").get_attribute("aria-pressed") == "true"
+    assert page.locator("#a [data-key=point]").get_attribute("aria-pressed") == "true"
+    page.locator("#a [data-key=point]").focus(); page.keyboard.press("l")   # focus inside the embedded grid: its own keys work
+    assert page.locator("#a [data-key=line]").get_attribute("aria-pressed") == "true"
+
+
+def test_destroy_removes_everything(browser, site):
+    page = open_embed(browser, site, {})                               # a standalone grid: the one with document-level listeners
+    page.evaluate("() => window.h.destroy()")
+    assert page.locator("#a *").count() == 0
+    page.keyboard.press("l"); page.mouse.click(5, 5)
+    assert page.errors == []
+
+
+def test_loading_the_script_twice_is_a_no_op(browser, site):
+    page = open_embed(browser, site, {})
+    page.evaluate("() => { window.first = window.Plotter; }")
+    page.add_script_tag(url=site + "/plotter.js")
+    assert page.evaluate("() => window.Plotter === window.first")
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_given_figure_and_picks_are_legible_in_both_themes(browser, site, theme, tmp_path):
+    picks = [{"id": "p", "at": [8, 2], "label": "x"}]
+    page = open_embed(browser, site, dict(BASE, given=FIGURE, picks=picks, tools=["point"]), theme=theme)
+    bg = page.locator("#a.pl-root").evaluate("e => getComputedStyle(e).backgroundColor")
+    for sel in ("#a .pl-g-polygon", "#a .pl-glbl"):
+        col = page.locator(sel).first.evaluate("e => getComputedStyle(e)." + ("stroke" if "polygon" in sel else "fill"))
+        assert col != bg and col not in ("none", "")
+    import os
+    if os.environ.get("TP_SHOTS"):
+        page.locator("#a").screenshot(path=os.path.join(os.environ["TP_SHOTS"], f"embed_{theme}.png"))
