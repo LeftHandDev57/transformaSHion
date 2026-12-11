@@ -586,7 +586,9 @@
         // a label goes right of its anchor if it fits in the drawing, else left, else as far in as it can (measured, not guessed)
         var placeLabel = function (t, text, ax, gap) {
           t.textContent = text;
-          var tw = 0; try { tw = t.getComputedTextLength(); } catch (x) { tw = text.length * 8; }
+          // out of layout (a hidden panel) the measure is 0: estimate from the text instead (14px bold italic serif)
+          var tw = 0; try { tw = t.getComputedTextLength(); } catch (x) { tw = 0; }
+          if (!(tw > 0)) tw = text.length * 8.5;
           if (ax + gap + tw <= w - 2) { t.setAttribute("x", ax + gap); t.setAttribute("text-anchor", "start"); }
           else if (ax - gap - tw >= 2) { t.setAttribute("x", ax - gap); t.setAttribute("text-anchor", "end"); }
           else { t.setAttribute("x", Math.max(2, w - 2 - tw)); t.setAttribute("text-anchor", "start"); }

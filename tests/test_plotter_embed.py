@@ -314,6 +314,21 @@ def test_given_labels_stay_inside_the_drawing(browser, site):
         assert b["x"] >= svg["x"] - 1 and b["x"] + b["width"] <= svg["x"] + svg["width"] + 1, t.text_content()
 
 
+def test_given_labels_placed_while_hidden_stay_inside_once_shown(browser, site):
+    """A grid mounted out of layout (a closed panel, a phone's not-yet-shown step) measures its labels as 0 px wide.
+    The width is then estimated from the text, so a long label near the right edge still flips left of its point."""
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.goto(site + "/embed.html")
+    page.evaluate("document.querySelector('#a').style.display = 'none'")
+    page.evaluate("([s, o]) => window.mk(s, o)", ["#a", dict(BASE, xr=[-4, 4], yr=[-6, 6], given=[
+        {"kind": "point", "at": [3, 1], "label": "Figure 4"}, {"kind": "text", "at": [4, 5], "text": "Edge label"}])])
+    page.evaluate("document.querySelector('#a').style.display = ''")
+    svg = page.locator("#a svg.pl-svg").bounding_box()
+    for t in page.locator("#a .pl-given-labels text").all():
+        b = t.bounding_box()
+        assert b["x"] >= svg["x"] - 1 and b["x"] + b["width"] <= svg["x"] + svg["width"] + 1, t.text_content()
+
+
 @pytest.mark.parametrize("xr,yr", [([12, 25], [-24, -13]), ([-25, -12], [13, 24]), ([-25, -12], [-24, -13])])
 def test_tick_numbers_do_not_overlap_when_the_origin_is_off_the_grid(browser, site, xr, yr):
     page = open_embed(browser, site, dict(BASE, xr=xr, yr=yr, tools=[]))
