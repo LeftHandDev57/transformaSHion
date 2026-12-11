@@ -532,6 +532,7 @@
     }
 
     /* ---- drawing ---- */
+    var labelsGuessed = false;   // a given label was placed by an estimate (the grid was out of layout): re-place it once the grid has a size
     function render() {
       pruneNames();
       track();
@@ -588,7 +589,7 @@
           t.textContent = text;
           // out of layout (a hidden panel) the measure is 0: estimate from the text instead (14px bold italic serif)
           var tw = 0; try { tw = t.getComputedTextLength(); } catch (x) { tw = 0; }
-          if (!(tw > 0)) tw = text.length * 8.5;
+          if (!(tw > 0)) { tw = text.length * 8.5; labelsGuessed = true; }
           if (ax + gap + tw <= w - 2) { t.setAttribute("x", ax + gap); t.setAttribute("text-anchor", "start"); }
           else if (ax - gap - tw >= 2) { t.setAttribute("x", ax - gap); t.setAttribute("text-anchor", "end"); }
           else { t.setAttribute("x", Math.max(2, w - 2 - tw)); t.setAttribute("text-anchor", "start"); }
@@ -749,7 +750,10 @@
       left.style.maxHeight = Math.max(0, r.height - 2 * M * k).toFixed(1) + "px";   // the left column is never taller than the visible grid; the Steps card scrolls inside it
     }
     var ro = null;
-    if (window.ResizeObserver) { ro = new ResizeObserver(alignSide); ro.observe(svg); } else window.addEventListener("resize", alignSide);
+    function onResize() {   // once the grid has a size, labels placed by an estimate are measured and placed again (render() aligns the sidebar too)
+      if (labelsGuessed && svg.getBoundingClientRect().width) { labelsGuessed = false; render(); } else alignSide();
+    }
+    if (window.ResizeObserver) { ro = new ResizeObserver(onResize); ro.observe(svg); } else window.addEventListener("resize", onResize);
     function hintText() {
       switch (S.tool) {
         case "mark": return "Mark on paper: click a grid crossing or a corner to copy it onto the paper. Click a polygon's edge to copy the whole polygon.";
@@ -1028,7 +1032,7 @@
       destroy: function () {
         document.removeEventListener("keydown", pageKey); document.removeEventListener("click", outsideClick);
         if (wide.removeEventListener) wide.removeEventListener("change", dockSteps);
-        if (ro) ro.disconnect(); else window.removeEventListener("resize", alignSide);
+        if (ro) ro.disconnect(); else window.removeEventListener("resize", onResize);
         var at = mounted.indexOf(root_); if (at >= 0) mounted.splice(at, 1);
         if (lastActive === root_) lastActive = null;
         host.innerHTML = ""; host.classList.remove("pl-root");

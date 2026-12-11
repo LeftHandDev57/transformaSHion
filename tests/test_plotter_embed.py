@@ -323,10 +323,20 @@ def test_given_labels_placed_while_hidden_stay_inside_once_shown(browser, site):
     page.evaluate("([s, o]) => window.mk(s, o)", ["#a", dict(BASE, xr=[-4, 4], yr=[-6, 6], given=[
         {"kind": "point", "at": [3, 1], "label": "Figure 4"}, {"kind": "text", "at": [4, 5], "text": "Edge label"}])])
     page.evaluate("document.querySelector('#a').style.display = ''")
+    page.wait_for_timeout(200)   # the ResizeObserver re-places the estimated labels with measured widths
     svg = page.locator("#a svg.pl-svg").bounding_box()
     for t in page.locator("#a .pl-given-labels text").all():
         b = t.bounding_box()
         assert b["x"] >= svg["x"] - 1 and b["x"] + b["width"] <= svg["x"] + svg["width"] + 1, t.text_content()
+    # once measured, every label sits where a grid mounted in view puts it (the estimate alone sent labels that fit on the right to the left)
+    opts = dict(BASE, xr=[-1, 5], yr=[-1, 19], given=[{"kind": "point", "at": [x, 3 * x + 5], "label": f"Figure {x}"} for x in range(5)])
+    where = "() => [...document.querySelectorAll('#a .pl-given-labels text')].map(t => [t.textContent, t.getAttribute('x'), t.getAttribute('text-anchor')])"
+    page.evaluate("o => { window.h.destroy(); window.mk('#a', o); }", opts)
+    shown = page.evaluate(where)
+    page.evaluate("o => { window.h.destroy(); document.querySelector('#a').style.display = 'none'; window.mk('#a', o); }", opts)
+    page.evaluate("document.querySelector('#a').style.display = ''")
+    page.wait_for_timeout(200)
+    assert page.evaluate(where) == shown
 
 
 @pytest.mark.parametrize("xr,yr", [([12, 25], [-24, -13]), ([-25, -12], [13, 24]), ([-25, -12], [-24, -13])])
