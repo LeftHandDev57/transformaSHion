@@ -315,9 +315,11 @@ def test_modal_opens_closes_and_restores_focus(page):
 
 
 def test_screenshots_for_a_look(page, tmp_path_factory):
-    out = pathlib.Path(__import__("os").environ.get("TP_SHOTS", ""))
-    if not out.as_posix() or not out.is_dir():
+    shots = __import__("os").environ.get("TP_SHOTS", "")
+    # test the string, not the Path: Path("") is ".", so an unset TP_SHOTS used to write into the current directory
+    if not shots or not pathlib.Path(shots).is_dir():
         pytest.skip("set TP_SHOTS to a directory to write screenshots")
+    out = pathlib.Path(shots)
     for theme in ("light", "dark"):
         page.emulate_media(color_scheme=theme)
         open_preset(page, "parallel")
