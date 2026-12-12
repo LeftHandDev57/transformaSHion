@@ -107,8 +107,9 @@ Each axis takes a positive numeric `step`. Ticks are multiples of that step, and
 11 major ticks. The Plotter uses a multiple of the requested step when needed and skips horizontal labels that
 would overlap. Set `minorStep` to a positive number for lighter unlabeled grid lines or to `false` to hide them
 (the default). For a view of `[0, 500]`, `{ step: 50, minorStep: 25 }` labels every 50 units and adds an unlabeled
-line halfway between. `snap` still controls the click and keyboard step. With `settings` enabled, Reset grid
-restores the initial ranges supplied at mount.
+line halfway between. Set `labels: false` on either axis to hide its tick labels while keeping its ticks, axis line,
+and grid lines. For a horizontal box plot, use `scales: { y: { labels: false } }`. `snap` still controls the click
+and keyboard step. With `settings` enabled, Reset grid restores the initial ranges supplied at mount.
 
 Presets (`Plotter.presets`): `blank`, `triangle-mirror`, `parallel`, `kite`, `turn`. A preset is plain data:
 `{ id, title, xr, yr, note, target }` (`target` optional). On a bookSHelf page, `<div class="pl-inline"

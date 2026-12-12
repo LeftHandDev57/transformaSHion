@@ -606,6 +606,7 @@
         gridLine(pos, "pl-grid");
         if (horizontal) s("line", { class: "pl-tickmark", x1: pos, y1: bottom, x2: pos, y2: bottom + 5 }, axes);
         else s("line", { class: "pl-tickmark", x1: left - 5, y1: pos, x2: left, y2: pos }, axes);
+        if (config.labels === false) return;
         var t = s("text", { class: "pl-tick", x: horizontal ? pos : left - 9, y: horizontal ? bottom + 25 : pos + 5,
           "text-anchor": horizontal ? "middle" : "end", style: "font-size:16px" }, axes);
         t.textContent = value.toFixed(precision);

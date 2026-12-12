@@ -362,6 +362,9 @@ BOX_PLOT = dict(BASE, xr=[0, 500], yr=[-1, 1], tools=[], scales={
         ([465, -0.2], [465, 0.2]), ([280, -0.4], [280, 0.4]),
     ]],
 ])
+BOX_PLOT_WITHOUT_Y_LABELS = dict(BOX_PLOT, scales={
+    **BOX_PLOT["scales"], "y": {**BOX_PLOT["scales"]["y"], "labels": False},
+})
 
 
 def assert_tick_layout(page):
@@ -379,13 +382,16 @@ def assert_tick_layout(page):
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("width", [390, 900])
-@pytest.mark.parametrize("figure,opts,x_labels,y_labels,minor_count", [
-    ("histogram", HISTOGRAM, ["58", "60", "62", "64", "66"], [f"{i / 20:.2f}" for i in range(9)], 0),
-    ("box-plot", BOX_PLOT, [str(i) for i in range(0, 501, 50)], ["-1", "0", "1"], 10),
+@pytest.mark.parametrize("figure,opts,x_labels,y_labels,major_count,minor_count", [
+    ("histogram", HISTOGRAM, ["58", "60", "62", "64", "66"], [f"{i / 20:.2f}" for i in range(9)], 14, 0),
+    ("box-plot", BOX_PLOT, [str(i) for i in range(0, 501, 50)], ["-1", "0", "1"], 14, 10),
+    ("box-plot-no-y-labels", BOX_PLOT_WITHOUT_Y_LABELS, [str(i) for i in range(0, 501, 50)], [], 14, 10),
 ])
-def test_scaled_display_graph(browser, site, theme, width, figure, opts, x_labels, y_labels, minor_count):
+def test_scaled_display_graph(browser, site, theme, width, figure, opts, x_labels, y_labels, major_count, minor_count):
     page = open_embed(browser, site, opts, theme=theme, width=width)
-    assert page.locator("#a .pl-tick").all_text_contents() == x_labels + y_labels
+    assert page.locator('#a .pl-tick[text-anchor="middle"]').all_text_contents() == x_labels
+    assert page.locator('#a .pl-tick[text-anchor="end"]').all_text_contents() == y_labels
+    assert page.locator("#a .pl-grid:not(.pl-minor)").count() == major_count
     assert page.locator("#a .pl-grid.pl-minor").count() == minor_count
     assert page.locator("#a .pl-given .pl-g").count() == len(opts["given"])
     # Measure the SVG geometry without the theme's stroke width.
