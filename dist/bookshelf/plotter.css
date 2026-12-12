@@ -124,6 +124,7 @@ ol:has(+ .pl-beside) { float: left; width: 50%; margin: 0 1.5rem 0.75rem 0; }
 
 /* the drawing */
 .pl-grid { stroke: var(--pl-axis); stroke-width: 0.75; opacity: 0.3; }
+.pl-grid.pl-minor { opacity: 0.13; }
 .pl-frame { fill: none; stroke: var(--pl-axis); stroke-width: 1; opacity: 0.35; }
 .pl-axis { stroke: var(--pl-ink); stroke-width: 2; }
 .pl-tickmark { stroke: var(--pl-ink); stroke-width: 1.5; }

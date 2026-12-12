@@ -6,7 +6,7 @@ allows, rings to choose from (`picks`), turns the paper and settings off, and re
 """
 import functools
 import http.server
-import json
+import os
 import threading
 from pathlib import Path
 
@@ -260,9 +260,8 @@ def test_given_figure_and_picks_are_legible_in_both_themes(browser, site, theme,
     for sel in ("#a .pl-g-polygon", "#a .pl-glbl"):
         col = page.locator(sel).first.evaluate("e => getComputedStyle(e)." + ("stroke" if "polygon" in sel else "fill"))
         assert col != bg and col not in ("none", "")
-    import os
     if os.environ.get("TP_SHOTS"):
-        page.locator("#a").screenshot(path=os.path.join(os.environ["TP_SHOTS"], f"embed_{theme}.png"))
+        page.locator("#a").screenshot(path=Path(os.environ["TP_SHOTS"]) / f"embed_{theme}.png")
 
 
 def test_two_separate_copies_on_one_page_do_not_share_ids(browser, site):
@@ -346,3 +345,86 @@ def test_tick_numbers_do_not_overlap_when_the_origin_is_off_the_grid(browser, si
     hits = [(a[4], b[4]) for i, a in enumerate(boxes) for b in boxes[i + 1:]
             if a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]]
     assert hits == [], hits
+
+
+HISTOGRAM = dict(BASE, xr=[58, 66], yr=[0, 0.4], tools=[], scales={
+    "x": {"step": 2, "minorStep": False}, "y": {"step": 0.05, "minorStep": False},
+}, given=[
+    {"kind": "polygon", "pts": [[x, 0], [x, freq], [x + 2, freq], [x + 2, 0]]}
+    for x, freq in zip([58, 60, 62, 64], [0.15, 0.35, 0.3, 0.2])
+])
+BOX_PLOT = dict(BASE, xr=[0, 500], yr=[-1, 1], tools=[], scales={
+    "x": {"step": 50, "minorStep": 25}, "y": {"step": 1, "minorStep": False},
+}, given=[
+    {"kind": "polygon", "pts": [[125, -0.4], [125, 0.4], [350, 0.4], [350, -0.4]]},
+    *[{"kind": "segment", "from": start, "to": end, "color": "blue"} for start, end in [
+        ([30, 0], [125, 0]), ([350, 0], [465, 0]), ([30, -0.2], [30, 0.2]),
+        ([465, -0.2], [465, 0.2]), ([280, -0.4], [280, 0.4]),
+    ]],
+])
+
+
+def assert_tick_layout(page):
+    svg = page.locator("#a svg.pl-svg").bounding_box()
+    labels = page.locator("#a .pl-tick").all()
+    boxes = [(t.text_content(), t.bounding_box()) for t in labels]
+    assert boxes
+    for i, (name, a) in enumerate(boxes):
+        assert svg["x"] <= a["x"] < a["x"] + a["width"] <= svg["x"] + svg["width"], name
+        assert svg["y"] <= a["y"] < a["y"] + a["height"] <= svg["y"] + svg["height"], name
+        for other, b in boxes[i + 1:]:
+            assert (a["x"] + a["width"] <= b["x"] or b["x"] + b["width"] <= a["x"]
+                    or a["y"] + a["height"] <= b["y"] or b["y"] + b["height"] <= a["y"]), (name, other)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("width", [390, 900])
+@pytest.mark.parametrize("figure,opts,x_labels,y_labels,minor_count", [
+    ("histogram", HISTOGRAM, ["58", "60", "62", "64", "66"], [f"{i / 20:.2f}" for i in range(9)], 0),
+    ("box-plot", BOX_PLOT, [str(i) for i in range(0, 501, 50)], ["-1", "0", "1"], 10),
+])
+def test_scaled_display_graph(browser, site, theme, width, figure, opts, x_labels, y_labels, minor_count):
+    page = open_embed(browser, site, opts, theme=theme, width=width)
+    assert page.locator("#a .pl-tick").all_text_contents() == x_labels + y_labels
+    assert page.locator("#a .pl-grid.pl-minor").count() == minor_count
+    assert page.locator("#a .pl-given .pl-g").count() == len(opts["given"])
+    # Measure the SVG geometry without the theme's stroke width.
+    size = "e => { const {width, height} = e.getBBox(); return [width, height]; }"
+    frame_w, frame_h = page.locator("#a .pl-frame").evaluate(size)
+    shape_w, shape_h = page.locator("#a .pl-given polygon").first.evaluate(size)
+    expected = (0.25, 0.375) if figure == "histogram" else (0.45, 0.4)
+    assert (shape_w / frame_w, shape_h / frame_h) == pytest.approx(expected)
+    assert state(page) == {"items": []}
+    assert_tick_layout(page)
+    assert page.errors == []
+    if width == 390 and os.environ.get("TP_SHOTS"):
+        page.locator("#a").screenshot(path=Path(os.environ["TP_SHOTS"]) / f"{figure}-390-{theme}.png")
+    page.close()
+
+
+def test_scaled_grid_caps_dense_steps(browser, site):
+    page = open_embed(browser, site, dict(BASE, xr=[0, 500], yr=[-0.3, 0.3], tools=[], scales={
+        "x": {"step": 0.001, "minorStep": 0.0001}, "y": {"step": 0.1},
+    }), width=390)
+    labels = page.locator("#a .pl-tick").all_text_contents()
+    assert labels[-7:] == ["-0.3", "-0.2", "-0.1", "0.0", "0.1", "0.2", "0.3"]
+    assert len(labels) <= 11 + 7
+    assert page.locator("#a .pl-grid.pl-minor").count() <= 41
+    assert_tick_layout(page)
+    assert page.errors == []
+
+
+
+def test_opt_in_settings_accept_decimal_and_wide_ranges(browser, site):
+    page = open_embed(browser, site, dict(BASE, settings=True, scales={}), width=1400)
+    svg = page.locator("#a svg.pl-svg")
+    for key, value in {"x0": "0", "x1": "500", "y0": "-0.05", "y1": "0.4"}.items():
+        page.locator(f"#a [data-cfg={key}]").fill(value)
+    page.locator("#a [data-key=setgrid]").click()
+    assert [svg.get_attribute(f"data-{key}") for key in ["xmin", "xmax", "ymin", "ymax"]] == ["0", "500", "-0.05", "0.4"]
+    assert_tick_layout(page)
+    page.locator("#a [data-key=resetgrid]").click()
+    assert svg.get_attribute("data-xmin") == str(BASE["xr"][0])
+    assert svg.get_attribute("data-ymax") == str(BASE["yr"][1])
+    assert page.errors == []
+    page.close()

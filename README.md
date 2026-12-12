@@ -90,6 +90,26 @@ var h = Plotter.mount(el, {
 h.state(); h.set(items); h.lock(true); h.setPick("a"); h.destroy();   // Plotter.api === 1; loading plotter.js twice is a no-op
 ```
 
+Pass `scales` to use independent x and y scales with decimal bounds or spans above 60 units. The ranges still go in
+`xr` and `yr` as increasing pairs of finite numbers. For a display-only relative-frequency histogram, use:
+
+```js
+Plotter.mount(el, {
+  xr: [58, 66], yr: [0, 0.4],
+  scales: { x: { step: 2, minorStep: false }, y: { step: 0.05, minorStep: false } },
+  tools: [], paper: false, settings: false, title: false, pageKeys: false,
+  given: [{ kind: "polygon", pts: [[58, 0], [58, 0.15], [60, 0.15], [60, 0]] }],
+});
+```
+
+Each axis takes a positive numeric `step`. Ticks are multiples of that step, and labels use its decimal precision
+(for example, `0.10` for a step of `0.05`). An omitted axis or step uses automatic spacing. Each axis shows at most
+11 major ticks. The Plotter uses a multiple of the requested step when needed and skips horizontal labels that
+would overlap. Set `minorStep` to a positive number for lighter unlabeled grid lines or to `false` to hide them
+(the default). For a view of `[0, 500]`, `{ step: 50, minorStep: 25 }` labels every 50 units and adds an unlabeled
+line halfway between. `snap` still controls the click and keyboard step. With `settings` enabled, Reset grid
+restores the initial ranges supplied at mount.
+
 Presets (`Plotter.presets`): `blank`, `triangle-mirror`, `parallel`, `kite`, `turn`. A preset is plain data:
 `{ id, title, xr, yr, note, target }` (`target` optional). On a bookSHelf page, `<div class="pl-inline"
 data-plotter-preset="parallel">` builds the grid in place and `[label](#plotter:parallel)` opens it in a dialog.

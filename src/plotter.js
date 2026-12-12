@@ -65,6 +65,38 @@
   function fmt(v) { var r = Number(v.toFixed(2)); return String(r === 0 ? 0 : r); }
   function pt(p) { return "(" + fmt(p[0]) + ", " + fmt(p[1]) + ")"; }
 
+  function validScaleRange(r) {
+    return Array.isArray(r) && r.length === 2 && r.every(Number.isFinite) && r[1] > r[0] &&
+      Number.isFinite(r[1] - r[0]) && Number.isFinite(500 / (r[1] - r[0]));
+  }
+  function positiveStep(step) { return Number.isFinite(step) && step > 0; }
+  function defaultStep(range) {
+    var target = (range[1] - range[0]) / 10;
+    var exp = Math.floor(Math.log10(target)), power = Math.pow(10, exp);
+    var n = target / power;
+    var factor = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
+    return Number(factor + "e" + exp);
+  }
+  function decimals(step) {
+    var parts = String(step).split("e"), frac = parts[0].split(".")[1] || "";
+    return Math.min(100, Math.max(0, frac.length - Number(parts[1] || 0)));
+  }
+  function scaleTicks(range, step, maxIntervals) {
+    // Advance by a multiple of the requested step when the grid would be too dense.
+    // Compute from indices so decimal steps do not accumulate rounding error.
+    var intervals = (range[1] - range[0]) / step;
+    var spacing = step * Math.max(1, Math.ceil((intervals - 1e-9) / maxIntervals));
+    if (!positiveStep(spacing)) spacing = defaultStep(range);
+    var lo = range[0] / spacing, hi = range[1] / spacing;
+    var first = Math.ceil(lo - 1e-9), last = Math.floor(hi + 1e-9);
+    var ticks = [];
+    for (var i = 0; i <= maxIntervals && first + i <= last; i++) {
+      var value = (first + i) * spacing;
+      if (i === 0 || value > ticks[ticks.length - 1]) ticks.push(value);
+    }
+    return ticks;
+  }
+
   /* ---- affine maths: T = [a, b, c, d, e, f], x' = a x + c y + e, y' = b x + d y + f (y up) ---- */
   var I = [1, 0, 0, 1, 0, 0];
   function compose(A, B) {          // A after B
@@ -116,10 +148,15 @@
     var picks = Array.isArray(opts.picks) ? opts.picks : [];
     var limits = opts.limits || {};
     var usePaper = opts.paper !== false, useSettings = opts.settings !== false, useNames = opts.names !== false, pageKeys = opts.pageKeys !== false;
+    var scales = opts.scales && typeof opts.scales === "object" ? opts.scales : null;
     var embedded = !!(opts.tools || opts.given || opts.picks || opts.paper === false || opts.settings === false);
 
+    var initialX = opts.xr || preset.xr || [-10, 10], initialY = opts.yr || preset.yr || [-10, 10];
+    if (scales && !validScaleRange(initialX)) initialX = [-10, 10];
+    if (scales && !validScaleRange(initialY)) initialY = [-10, 10];
+    if (scales) { initialX = initialX.slice(); initialY = initialY.slice(); }
     var S = {
-      xr: (opts.xr || preset.xr || [-10, 10]).slice(), yr: (opts.yr || preset.yr || [-10, 10]).slice(), snap: opts.snap > 0 ? opts.snap : 1,
+      xr: initialX.slice(), yr: initialY.slice(), snap: opts.snap > 0 ? opts.snap : 1,
       tool: tools[0] || "none", items: [], pending: [], hover: null, preview: null, down: false, drag: null, locked: false, picked: null,
       paper: false, T: I.slice(), marks: [], outlines: [], moves: [], center: null, hAng: 0, flipFrom: null,
       status: "", kb: null, kbOn: false, turnLive: null,
@@ -186,7 +223,7 @@
     var cin = {};
     function cfgField(row, label, key) {
       var lab = h("label", { class: "pl-cfglbl" }, label);
-      var inp = h("input", { type: "number", step: "1", class: "pl-num", "data-cfg": key, "aria-label": label });
+      var inp = h("input", { type: "number", step: scales ? "any" : "1", class: "pl-num", "data-cfg": key, "aria-label": label });
       lab.appendChild(inp); cin[key] = inp; row.appendChild(lab);
     }
     cfg.appendChild(h("p", { class: "pl-menutitle" }, "Grid size"));
@@ -230,20 +267,23 @@
     root_.appendChild(movesBox);
 
     /* ---- geometry between data and the drawing ---- */
-    var U = 22;
+    var U = 22, V = 22;
+    // Scaled axes use independent units so a wide x range and a small y range can share a readable plot.
+    var ml = scales ? 66 : M, mr = scales ? 24 : M, mt = scales ? 18 : M, mb = scales ? 36 : M;
     function layout() {
       var xs = S.xr[1] - S.xr[0], ys = S.yr[1] - S.yr[0];
-      U = Math.max(8, Math.min(26, Math.floor(440 / Math.max(xs, ys * 1.15))));
+      if (scales) { U = 410 / xs; V = 250 / ys; }
+      else U = V = Math.max(8, Math.min(26, Math.floor(440 / Math.max(xs, ys * 1.15))));
     }
-    function X(x) { return M + (x - S.xr[0]) * U; }
-    function Y(y) { return M + (S.yr[1] - y) * U; }
+    function X(x) { return ml + (x - S.xr[0]) * U; }
+    function Y(y) { return mt + (S.yr[1] - y) * V; }
     /* Tick numbers scale with the unit, because the corner is the constraint: the y "-1"
        ends 3 units left of the axis and the x "-1" is centred one unit left of it, so
        "−1" must be narrower than (U-3)/1.5 units to clear it. At U=16 a 13px label is
        3 units too wide and the pair overlapped on IM1 3.1; 10px clears it. */
     function tickFs() { return Math.max(8, Math.min(13, (U - 3) / 1.3)); }
-    function W() { return M * 2 + (S.xr[1] - S.xr[0]) * U; }
-    function Hh() { return M * 2 + (S.yr[1] - S.yr[0]) * U; }
+    function W() { return ml + mr + (S.xr[1] - S.xr[0]) * U; }
+    function Hh() { return mt + mb + (S.yr[1] - S.yr[0]) * V; }
     function snapV(v, lo, hi) {
       var st = S.snap, r = Math.round(v / st) * st;
       return num(Math.max(lo, Math.min(hi, r)));
@@ -252,7 +292,7 @@
       var r = svg.getBoundingClientRect(), k = W() / r.width;
       return [(e.clientX - r.left) * k, (e.clientY - r.top) * k, k];
     }
-    function toData(d) { return [S.xr[0] + (d[0] - M) / U, S.yr[1] - (d[1] - M) / U]; }
+    function toData(d) { return [S.xr[0] + (d[0] - ml) / U, S.yr[1] - (d[1] - mt) / V]; }
     function snapPt(d) {
       var p = toData(d);
       return [snapV(p[0], S.xr[0], S.xr[1]), snapV(p[1], S.yr[0], S.yr[1])];
@@ -511,10 +551,16 @@
     function applyGrid() {
       var v = {};
       for (var k in cin) v[k] = cin[k].value.trim() === "" ? NaN : Number(cin[k].value);
-      var bad = ["x0", "x1", "y0", "y1"].some(function (k) { return !isFinite(v[k]) || v[k] !== Math.round(v[k]); });
-      if (bad) { cfgMsg.textContent = "Use whole numbers."; return false; }
-      if (v.x1 - v.x0 < 2 || v.y1 - v.y0 < 2) { cfgMsg.textContent = "Each range needs at least 2 units."; return false; }
-      if (v.x1 - v.x0 > 60 || v.y1 - v.y0 > 60) { cfgMsg.textContent = "Each range can be at most 60 units."; return false; }
+      if (scales) {
+        if (!validScaleRange([v.x0, v.x1]) || !validScaleRange([v.y0, v.y1])) {
+          cfgMsg.textContent = "Each range needs finite bounds with the lower bound first."; return false;
+        }
+      } else {
+        var bad = ["x0", "x1", "y0", "y1"].some(function (k) { return !isFinite(v[k]) || v[k] !== Math.round(v[k]); });
+        if (bad) { cfgMsg.textContent = "Use whole numbers."; return false; }
+        if (v.x1 - v.x0 < 2 || v.y1 - v.y0 < 2) { cfgMsg.textContent = "Each range needs at least 2 units."; return false; }
+        if (v.x1 - v.x0 > 60 || v.y1 - v.y0 > 60) { cfgMsg.textContent = "Each range can be at most 60 units."; return false; }
+      }
       S.xr = [v.x0, v.x1]; S.yr = [v.y0, v.y1]; S.kb = null; S.kbOn = false; cancelPending();
       cfgMsg.textContent = "Grid set to x " + v.x0 + " to " + v.x1 + ", y " + v.y0 + " to " + v.y1 + ".";
       return true;
@@ -532,24 +578,55 @@
     }
 
     /* ---- drawing ---- */
-    var labelsGuessed = false;   // a given label was placed by an estimate (the grid was out of layout): re-place it once the grid has a size
-    function render() {
-      pruneNames();
-      track();
-      layout();
-      var w = W(), hgt = Hh(), x0 = S.xr[0], x1 = S.xr[1], y0 = S.yr[0], y1 = S.yr[1];
-      svg.setAttribute("viewBox", "0 0 " + w + " " + hgt);
-      svg.setAttribute("data-u", U); svg.setAttribute("data-m", M);
-      svg.setAttribute("data-xmin", x0); svg.setAttribute("data-xmax", x1);
-      svg.setAttribute("data-ymin", y0); svg.setAttribute("data-ymax", y1);
-      svg.setAttribute("data-tool", S.tool);
-      svg.classList.toggle("pl-drag", S.tool === "slide" || S.tool === "turn");
-      while (svg.firstChild) svg.removeChild(svg.firstChild);
-      var cid = id + "-clip";
-      var defs = s("defs", null, svg);
-      var cp = s("clipPath", { id: cid }, defs);
-      s("rect", { x: M, y: M, width: w - 2 * M, height: hgt - 2 * M }, cp);
-      var g = s("g", { class: "pl-gridg" }, svg), v;
+    var labelsGuessed = false;   // a label was placed by an estimate (the grid was out of layout): re-place it once the grid has a size
+    function drawScaledAxis(grid, axes, horizontal, range, config) {
+      var step = positiveStep(config.step) ? config.step : defaultStep(range);
+      var precision = decimals(step), major = scaleTicks(range, step, 10);
+      var left = X(S.xr[0]), right = X(S.xr[1]), top = Y(S.yr[1]), bottom = Y(S.yr[0]);
+      function position(value) {
+        value = Math.max(range[0], Math.min(range[1], value));
+        return horizontal ? X(value) : Y(value);
+      }
+      function gridLine(pos, cls) {
+        if (horizontal) s("line", { class: cls, x1: pos, y1: top, x2: pos, y2: bottom }, grid);
+        else s("line", { class: cls, x1: left, y1: pos, x2: right, y2: pos }, grid);
+      }
+
+      var marks = major.map(position);
+      if (positiveStep(config.minorStep)) {
+        scaleTicks(range, config.minorStep, 40).map(position).forEach(function (pos) {
+          if (!marks.some(function (mark) { return Math.abs(pos - mark) < 0.01; })) gridLine(pos, "pl-grid pl-minor");
+        });
+      }
+      if (horizontal) s("line", { class: "pl-axis", x1: left, y1: bottom, x2: right, y2: bottom }, axes);
+      else s("line", { class: "pl-axis", x1: left, y1: top, x2: left, y2: bottom }, axes);
+      var labelRight = 0;
+      major.forEach(function (value, i) {
+        var pos = marks[i];
+        gridLine(pos, "pl-grid");
+        if (horizontal) s("line", { class: "pl-tickmark", x1: pos, y1: bottom, x2: pos, y2: bottom + 5 }, axes);
+        else s("line", { class: "pl-tickmark", x1: left - 5, y1: pos, x2: left, y2: pos }, axes);
+        var t = s("text", { class: "pl-tick", x: horizontal ? pos : left - 9, y: horizontal ? bottom + 25 : pos + 5,
+          "text-anchor": horizontal ? "middle" : "end", style: "font-size:16px" }, axes);
+        t.textContent = value.toFixed(precision);
+        var tw = t.getComputedTextLength();
+        if (!tw) { tw = t.textContent.length * 11; labelsGuessed = true; }
+        var maxWidth = horizontal ? right - left : left - 12;
+        if (tw > maxWidth) {
+          tw = maxWidth;
+          t.setAttribute("textLength", tw);
+          t.setAttribute("lengthAdjust", "spacingAndGlyphs");
+        }
+        if (horizontal) {
+          var cx = Math.max(3 + tw / 2, Math.min(W() - 3 - tw / 2, pos));
+          if (cx - tw / 2 < labelRight + 3) t.remove();
+          else { t.setAttribute("x", cx); labelRight = cx + tw / 2; }
+        }
+      });
+    }
+
+    function drawLegacyGrid(g, w, hgt, x0, x1, y0, y1) {
+      var v;
       for (v = Math.ceil(x0); v <= x1; v++) s("line", { class: "pl-grid", x1: X(v), y1: Y(y1), x2: X(v), y2: Y(y0) }, g);
       for (v = Math.ceil(y0); v <= y1; v++) s("line", { class: "pl-grid", x1: X(x0), y1: Y(v), x2: X(x1), y2: Y(v) }, g);
       s("rect", { class: "pl-frame", x: M, y: M, width: w - 2 * M, height: hgt - 2 * M }, g);
@@ -580,7 +657,33 @@
       }
       s("text", { class: "pl-axl", x: X(x1) - 2, y: xTop ? Y(ay) + 16 : Y(ay) - 6, "text-anchor": "end", style: "font-size:" + (tickFs() + 2).toFixed(1) + "px" }, g).textContent = "x";
       s("text", { class: "pl-axl", x: yRight ? X(ax) - 7 : X(ax) + 7, y: xTop ? Y(y1) + (yRight ? 34 : 18) : Y(y1) + 12, "text-anchor": yRight ? "end" : "start", style: "font-size:" + (tickFs() + 2).toFixed(1) + "px" }, g).textContent = "y";
+    }
 
+    function render() {
+      pruneNames();
+      track();
+      layout();
+      var w = W(), hgt = Hh(), x0 = S.xr[0], x1 = S.xr[1], y0 = S.yr[0], y1 = S.yr[1];
+      svg.setAttribute("viewBox", "0 0 " + w + " " + hgt);
+      svg.setAttribute("data-u", U); svg.setAttribute("data-m", ml);
+      svg.setAttribute("data-xmin", x0); svg.setAttribute("data-xmax", x1);
+      svg.setAttribute("data-ymin", y0); svg.setAttribute("data-ymax", y1);
+      svg.setAttribute("data-tool", S.tool);
+      svg.classList.toggle("pl-drag", S.tool === "slide" || S.tool === "turn");
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+      var cid = id + "-clip";
+      var defs = s("defs", null, svg);
+      var cp = s("clipPath", { id: cid }, defs);
+      s("rect", { x: ml, y: mt, width: w - ml - mr, height: hgt - mt - mb }, cp);
+      var g = s("g", { class: "pl-gridg" }, svg);
+      if (scales) {
+        var grid = s("g", null, g), axes = s("g", null, g);
+        s("rect", { class: "pl-frame", x: ml, y: mt, width: w - ml - mr, height: hgt - mt - mb }, grid);
+        drawScaledAxis(grid, axes, true, S.xr, scales.x || {});
+        drawScaledAxis(grid, axes, false, S.yr, scales.y || {});
+      } else drawLegacyGrid(g, w, hgt, x0, x1, y0, y1);
+
+      var lineReach = scales ? Math.max(400, Math.hypot(x1 - x0, y1 - y0)) : 400;
       /* the figure the question gives (embed option `given`): under the student's work, never erasable, never in state() */
       if (given.length) {
         var gg = s("g", { class: "pl-given", "clip-path": "url(#" + cid + ")" }, svg), gl = s("g", { class: "pl-given-labels" }, svg);
@@ -594,7 +697,7 @@
           else if (ax - gap - tw >= 2) { t.setAttribute("x", ax - gap); t.setAttribute("text-anchor", "end"); }
           else { t.setAttribute("x", Math.max(2, w - 2 - tw)); t.setAttribute("text-anchor", "start"); }
         };
-        var inside = function (x, y) { return [Math.max(M + 4, Math.min(w - M - 4, x)), Math.max(M + 12, Math.min(hgt - M - 4, y))]; };
+        var inside = function (x, y) { return [Math.max(ml + 4, Math.min(w - mr - 4, x)), Math.max(mt + 12, Math.min(hgt - mb - 4, y))]; };
         given.forEach(function (gv) {
           var col = colorOf(gv.color), st = "--pl-gc:" + col, cls = "pl-g pl-g-" + gv.kind + (gv.dashed ? " pl-dashed" : ""), a, b;
           if (gv.kind === "point" && gv.at) {
@@ -604,7 +707,7 @@
             s("line", { class: cls, style: st, x1: X(gv.from[0]), y1: Y(gv.from[1]), x2: X(gv.to[0]), y2: Y(gv.to[1]) }, gg);
           } else if (gv.kind === "line" && gv.through && gv.through.length === 2) {
             a = gv.through[0]; b = gv.through[1];
-            var ddx = b[0] - a[0], ddy = b[1] - a[1], LL = Math.hypot(ddx, ddy) || 1, kk = 400 / LL;
+            var ddx = b[0] - a[0], ddy = b[1] - a[1], LL = Math.hypot(ddx, ddy) || 1, kk = lineReach / LL;
             s("line", { class: cls, style: st, x1: X(a[0] - ddx * kk), y1: Y(a[1] - ddy * kk), x2: X(a[0] + ddx * kk), y2: Y(a[1] + ddy * kk) }, gg);
           } else if (gv.kind === "polygon" && gv.pts && gv.pts.length) {
             s("polygon", { class: cls, style: st, points: gv.pts.map(function (q) { return X(q[0]) + "," + Y(q[1]); }).join(" ") }, gg);
@@ -626,7 +729,7 @@
         var ig = s("g", { class: "pl-item", "data-kind": it.kind, "data-pts": it.pts.map(function (p) { return p[0] + "," + p[1]; }).join(";") }, gi);
         var p = it.pts, i;
         if (it.kind === "line") {
-          var dx = p[1][0] - p[0][0], dy = p[1][1] - p[0][1], L = Math.hypot(dx, dy) || 1, k = 400 / L;
+          var dx = p[1][0] - p[0][0], dy = p[1][1] - p[0][1], L = Math.hypot(dx, dy) || 1, k = lineReach / L;
           s("line", { class: "pl-shape", x1: X(p[0][0] - dx * k), y1: Y(p[0][1] - dy * k), x2: X(p[0][0] + dx * k), y2: Y(p[0][1] + dy * k) }, ig);
         } else if (it.kind === "polygon") {
           s("polygon", { class: "pl-shape pl-fill", points: p.map(function (q) { return X(q[0]) + "," + Y(q[1]); }).join(" ") }, ig);
@@ -697,9 +800,9 @@
       var show = S.kbOn && S.kb ? S.kb : cur;
       if (show) {
         s("circle", { class: "pl-cursor", cx: X(show[0]), cy: Y(show[1]), r: 9 }, go);
-        var tt = s("text", { class: "pl-clbl", visibility: S.kbOn ? "visible" : "hidden", x: Math.min(w - M - 4, X(show[0]) + 12), y: Math.max(M + 12, Y(show[1]) - 12) }, go);
+        var tt = s("text", { class: "pl-clbl", visibility: S.kbOn ? "visible" : "hidden", x: Math.min(w - mr - 4, X(show[0]) + 12), y: Math.max(mt + 12, Y(show[1]) - 12) }, go);
         tt.textContent = pt(show);
-        if (X(show[0]) + 12 > w - M - 70) { tt.setAttribute("x", X(show[0]) - 12); tt.setAttribute("text-anchor", "end"); }
+        if (X(show[0]) + 12 > w - mr - 70) { tt.setAttribute("x", X(show[0]) - 12); tt.setAttribute("text-anchor", "end"); }
       }
 
       /* toolbar state */
@@ -740,14 +843,14 @@
       lastSig = sig;
       if (typeof opts.onChange === "function") { try { opts.onChange({ items: itemsOut() }); } catch (x) { /* the app's problem, not the grid's */ } }
     }
-    /* The drawing keeps a margin M around the grid for the tick numbers, so the visible grid starts below the svg's top edge.
+    /* The drawing keeps a margin around the grid for the tick numbers, so the visible grid starts below the svg's top edge.
        Drop the sidebar by that margin (scaled to the rendered size) so its top meets the top of the grid. */
     function alignSide() {
       var r = svg.getBoundingClientRect();
       if (!r.width) return;
       var k = r.width / W();
-      side.style.marginTop = left.style.marginTop = "calc(0.4rem + " + (M * k).toFixed(1) + "px)";
-      left.style.maxHeight = Math.max(0, r.height - 2 * M * k).toFixed(1) + "px";   // the left column is never taller than the visible grid; the Steps card scrolls inside it
+      side.style.marginTop = left.style.marginTop = "calc(0.4rem + " + (mt * k).toFixed(1) + "px)";
+      left.style.maxHeight = Math.max(0, r.height - (mt + mb) * k).toFixed(1) + "px";   // the left column is never taller than the visible grid; the Steps card scrolls inside it
     }
     var ro = null;
     function onResize() {   // once the grid has a size, labels placed by an estimate are measured and placed again (render() aligns the sidebar too)
@@ -1003,7 +1106,7 @@
       else if (k === "togrid") markImageOnGrid();
       else if (k === "setgrid") applyGrid();
       else if (k === "resetgrid") {
-        S.xr = (preset.xr || [-10, 10]).slice(); S.yr = (preset.yr || [-10, 10]).slice(); S.kb = null; S.kbOn = false; cancelPending();
+        S.xr = scales ? initialX.slice() : (preset.xr || [-10, 10]).slice(); S.yr = scales ? initialY.slice() : (preset.yr || [-10, 10]).slice(); S.kb = null; S.kbOn = false; cancelPending();
         cfgMsg.textContent = "Grid reset.";
       }
       else if (k === "clearmarks") { S.outlines = []; S.marks = []; setStatus("Marks cleared from the paper."); }
