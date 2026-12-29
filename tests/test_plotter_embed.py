@@ -204,6 +204,45 @@ def test_history_respects_limits_given_lock_and_host_replacement(browser, site):
     page.close()
 
 
+def test_undo_first_draft_keeps_keyboard_focus_in_embed(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["line", "point"]))
+    page.locator("#a .pl-svg").focus()
+    for key in ("Enter", "Tab", "Tab", "Space"):  # first anchor, Clear All, Undo, cancel
+        page.keyboard.press(key)
+    assert not page.locator(".pl-pend").count() and page.locator("[data-key=undo]").is_disabled()
+    page.keyboard.press("d")
+    assert page.locator("[data-key=point]").get_attribute("aria-pressed") == "true"
+    assert page.evaluate("log") == [] and page.errors == []
+    page.close()
+
+
+def test_lock_cancels_dot_and_label_drags_without_losing_redo(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"], names=True))
+    click(page, 2, 3)
+    first = state(page)
+    click(page, 8, 6)
+    both = state(page)
+    page.keyboard.press("Control+z")
+    label = page.locator(".pl-plbl")
+    box = label.bounding_box()
+    page.mouse.move(*px(page, 2, 3)); page.mouse.down()
+    page.mouse.move(*px(page, 4, 3))
+    preview = state(page)
+    assert preview != first
+    page.evaluate("h.lock(true)"); page.mouse.up()
+    assert state(page) == first and page.evaluate("log") == [first, both, first, preview, first]
+    page.evaluate("h.lock(false)")
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down(); page.mouse.move(box["x"] + 50, box["y"] + 30)
+    assert label.bounding_box() != box
+    page.evaluate("h.lock(true)"); page.mouse.up()
+    page.evaluate("h.lock(false)")
+    assert label.bounding_box() == box and page.evaluate("log.length") == 5
+    page.locator("[data-key=redo]").click()
+    assert state(page) == both and page.errors == []
+    page.close()
+
+
 def test_set_during_a_drag_or_rename_cannot_restore_previous_work(browser, site):
     page = open_embed(browser, site, dict(BASE, tools=["point"], names=True))
     click(page, 2, 3)

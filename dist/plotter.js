@@ -842,8 +842,10 @@
       // A disabled button drops focus to the page, losing the next shortcut in a pageKeys:false embed.
       if (!S.locked && !foldTarget) {
         if (focused === btn.close && btn.close.hidden) btn.polygon.focus({ preventScroll: true });
-        if (focused === undoBtn && undoBtn.disabled && !redoBtn.disabled) redoBtn.focus({ preventScroll: true });
-        if ((focused === redoBtn || focused === btn.clear) && focused.disabled && !undoBtn.disabled) undoBtn.focus({ preventScroll: true });
+        if ((focused === undoBtn || focused === redoBtn || focused === btn.clear) && focused.disabled) {
+          var nextFocus = !undoBtn.disabled ? undoBtn : !redoBtn.disabled ? redoBtn : svg;
+          nextFocus.focus({ preventScroll: true });
+        }
       }
       btn.reset.disabled = !S.moves.length && !S.center;
       btn.clearmarks.disabled = !S.marks.length;
@@ -1161,6 +1163,7 @@
       lastTap = { k: "", t: 0 };
       if (foldTarget) { S.T = foldTarget; foldTarget = null; }
       if (S.drag) S.T = S.drag.T0;
+      if (S.pdrag || S.lbl) restoreGraph();
       S.down = false; S.drag = S.turnLive = S.pdrag = S.lbl = null;
       cancelPending();
     }
