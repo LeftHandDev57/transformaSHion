@@ -89,7 +89,7 @@ def state(page):
 def test_no_new_options_keeps_the_standalone_tool(browser, site):
     page = open_embed(browser, site, {})
     keys = page.locator("#a .pl-bar:not(.pl-pbar) button[data-key]").evaluate_all("bs => bs.filter(b => !b.hidden).map(b => b.dataset.key)")
-    assert keys[:5] == ["clear", "line", "point", "polygon", "erase"]
+    assert keys == ["clear", "undo", "redo", "line", "point", "polygon", "erase"]
     assert page.locator("#a .pl-title").count() == 1 and page.locator("#a .pl-keys").count() == 1
     assert page.locator("#a [data-key=paper]").is_visible()
     assert page.evaluate("() => window.Plotter.api") == 1
@@ -122,7 +122,7 @@ def test_the_given_figure_is_drawn_under_the_work_and_is_not_the_students(browse
 def test_tools_limit_the_toolbar_and_limits_keep_one(browser, site):
     page = open_embed(browser, site, dict(BASE, tools=["point"], limits={"point": 1}))
     shown = page.locator("#a .pl-bar:not(.pl-pbar) button[data-key]").evaluate_all("bs => bs.filter(b => !b.hidden).map(b => b.dataset.key)")
-    assert shown == ["clear", "point"]
+    assert shown == ["clear", "undo", "redo", "point"]
     for p in ([2, 3], [6, 1], [9, 6]):
         click(page, *p)
     assert state(page) == {"items": [{"kind": "point", "pts": [[9, 6]]}]}
@@ -167,6 +167,128 @@ def test_on_change_fires_for_every_change_and_not_for_set(browser, site):
     page.evaluate("() => window.h.set([{kind: 'point', pts: [[0.1 + 0.2, 4]]}, {kind: 'line', pts: [[0, 0], [1, 2]]}])")
     assert page.evaluate("() => window.log.length") == n           # set() is the app's own change: no echo
     assert state(page) == {"items": [{"kind": "point", "pts": [[0.3, 4]]}, {"kind": "line", "pts": [[0, 0], [1, 2]]}]}
+
+
+def test_history_respects_limits_given_lock_and_host_replacement(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point", "line"], limits={"point": 1}, given=FIGURE))
+    undo = page.locator("#a [data-key=undo]")
+    redo = page.locator("#a [data-key=redo]")
+    click(page, 1, 2)
+    first = state(page)
+    click(page, 6, 4)
+    second = state(page)
+    undo.click()
+    assert state(page) == first and undo.is_enabled() and redo.is_enabled()
+    page.evaluate("h.lock(true)")
+    assert undo.is_disabled() and redo.is_disabled()
+    page.locator("#a svg.pl-svg").focus()
+    page.keyboard.press("Control+z"); page.keyboard.press("Control+y")
+    assert state(page) == first and page.evaluate("log") == [first, second, first]
+    page.evaluate("h.lock(false)")
+    redo.click()
+    assert state(page) == second
+    page.keyboard.press("Control+z")
+    assert state(page) == first and page.locator(".pl-given .pl-g").count() == 4
+    page.keyboard.press("l"); click(page, 2, 4)                       # unfinished line, and a redo branch
+    assert page.locator(".pl-pend").count() == 1
+    replacement = {"items": [{"kind": "point", "pts": [[4, 2]]}]}
+    page.evaluate("st => h.set(st.items)", replacement)
+    assert not page.locator(".pl-pend").count() and undo.is_disabled() and redo.is_disabled()
+    assert state(page) == replacement and page.evaluate("log") == [first, second, first, second, first]
+    page.locator("#a [data-key=clear]").click()
+    page.keyboard.press("Control+z"); page.keyboard.press("Control+z")
+    assert state(page) == replacement and undo.is_disabled()
+    page.keyboard.press("Control+Shift+z")
+    assert page.evaluate("log.slice(5)") == [{"items": []}, replacement, {"items": []}]
+    assert page.locator(".pl-given .pl-g-polygon").count() == 1 and page.errors == []
+    page.close()
+
+
+def test_undo_first_draft_keeps_keyboard_focus_in_embed(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["line", "point"]))
+    page.locator("#a .pl-svg").focus()
+    for key in ("Enter", "Tab", "Tab", "Space"):  # first anchor, Clear All, Undo, cancel
+        page.keyboard.press(key)
+    assert not page.locator(".pl-pend").count() and page.locator("[data-key=undo]").is_disabled()
+    page.keyboard.press("d")
+    assert page.locator("[data-key=point]").get_attribute("aria-pressed") == "true"
+    assert page.evaluate("log") == [] and page.errors == []
+    page.close()
+
+
+def test_lock_cancels_dot_and_label_drags_without_losing_redo(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"], names=True))
+    click(page, 2, 3)
+    first = state(page)
+    click(page, 8, 6)
+    both = state(page)
+    page.keyboard.press("Control+z")
+    label = page.locator(".pl-plbl")
+    box = label.bounding_box()
+    page.mouse.move(*px(page, 2, 3)); page.mouse.down()
+    page.mouse.move(*px(page, 4, 3))
+    preview = state(page)
+    assert preview != first
+    page.evaluate("h.lock(true)"); page.mouse.up()
+    assert state(page) == first and page.evaluate("log") == [first, both, first, preview, first]
+    page.evaluate("h.lock(false)")
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down(); page.mouse.move(box["x"] + 50, box["y"] + 30)
+    assert label.bounding_box() != box
+    page.evaluate("h.lock(true)"); page.mouse.up()
+    page.evaluate("h.lock(false)")
+    assert label.bounding_box() == box and page.evaluate("log.length") == 5
+    page.locator("[data-key=redo]").click()
+    assert state(page) == both and page.errors == []
+    page.close()
+
+
+def test_set_during_a_drag_or_rename_cannot_restore_previous_work(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"], names=True))
+    click(page, 2, 3)
+    page.mouse.move(*px(page, 2, 3)); page.mouse.down()
+    page.mouse.move(*px(page, 3, 4), steps=4)
+    count = page.evaluate("log.length")
+    page.evaluate("h.set([{kind:'point', pts:[[6,5]]}])")
+    page.mouse.move(*px(page, 8, 5)); page.mouse.up()
+    assert state(page) == {"items": [{"kind": "point", "pts": [[6, 5]]}]}
+    page.locator(".pl-plbl").dblclick()
+    page.locator(".pl-lblinput").fill("old")
+    page.evaluate("h.set(h.state().items)")
+    assert page.locator(".pl-lblinput").count() == 0 and page.locator(".pl-plbl").text_content() == "A"
+    assert page.locator("[data-key=undo]").is_disabled() and page.locator("[data-key=redo]").is_disabled()
+    assert page.evaluate("log.length") == count and page.errors == []
+    page.close()
+
+
+def test_two_mounts_keep_separate_keyboard_histories_and_callbacks(browser, site):
+    page = open_embed(browser, site, dict(BASE, tools=["point"]))
+    page.evaluate("""opts => {
+        window.otherLog = [];
+        window.other = Plotter.mount(document.querySelector('#b'), {
+            ...opts, onChange: st => otherLog.push(st)
+        });
+    }""", dict(BASE, tools=["point"], pageKeys=True))
+    a, b = page.locator("#a .pl-svg"), page.locator("#b .pl-svg")
+    a.focus(); page.keyboard.press("Enter")
+    b.focus(); page.keyboard.press("ArrowRight"); page.keyboard.press("Enter")
+    left, right = state(page), page.evaluate("other.state()")
+    assert left != right
+    page.locator("#a [data-key=undo]").click()
+    page.keyboard.press("Control+y")                                   # still in #a, even after disabling Undo
+    assert page.evaluate("log") == [left, {"items": []}, left]
+    assert page.evaluate("otherLog") == [right]
+    page.locator("#outside").focus()
+    page.keyboard.type("native"); page.keyboard.press("Control+z")
+    assert page.locator("#outside").input_value() == "" and page.evaluate("other.state()") == right
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("Control+z")                                   # only #b takes page-wide keys
+    assert state(page) == left and page.evaluate("other.state()") == {"items": []}
+    page.evaluate("h.set([])")
+    b.focus(); page.keyboard.press("Control+Shift+z")
+    assert page.evaluate("otherLog") == [right, {"items": []}, right]
+    assert page.evaluate("log.length") == 3 and page.errors == []
+    page.close()
 
 
 def test_snap_and_exact_numbers(browser, site):
@@ -279,7 +401,7 @@ def test_the_toolbar_is_one_row_under_an_embedded_grid_on_a_wide_screen(browser,
     page = open_embed(browser, site, dict(BASE, tools=["point", "erase"]), width=1440)
     page.evaluate("() => { document.querySelector('#a').style.width = '560px'; }")
     tops = page.locator("#a .pl-bar:not(.pl-pbar) button:not([hidden])").evaluate_all("bs => bs.map(b => Math.round(b.getBoundingClientRect().top))")
-    assert len(tops) == 3 and len(set(tops)) == 1, tops
+    assert len(tops) == 5 and len(set(tops)) == 1, tops
     clear = page.locator("#a [data-key=clear]").bounding_box()
     assert clear["height"] < 50                                      # "Clear All" on one line
 
@@ -300,6 +422,13 @@ def test_compact_keeps_the_paper_tools_under_the_grid_in_a_narrow_pane_on_a_wide
     page.keyboard.press("Shift+ArrowRight"); page.keyboard.press("Shift+ArrowRight")
     page.locator("#a [data-key=togrid]").click()
     assert state(page) == {"items": [{"kind": "point", "pts": [[4, 3]]}]}
+    assert page.locator("#a .pl-plbl").count() == 0                    # names: false applies to images, too
+    page.keyboard.press("Control+z"); page.keyboard.press("Control+z")
+    assert page.evaluate("log") == [{"items": [{"kind": "point", "pts": [[4, 3]]}]}, {"items": []}]
+    assert page.locator("#a .pl-mark").get_attribute("data-x") == "3"
+    page.evaluate("h.set([])")                                         # even the same graph starts a new history
+    assert page.locator("#a [data-key=undo]").is_disabled() and page.locator("#a [data-key=redo]").is_disabled()
+    assert page.locator("#a .pl-mark").get_attribute("data-x") == "3" and page.evaluate("log.length") == 2
 
 
 def test_given_labels_stay_inside_the_drawing(browser, site):
