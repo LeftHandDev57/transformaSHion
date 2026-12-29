@@ -206,17 +206,22 @@
     main.appendChild(left); main.appendChild(svgHolder); main.appendChild(side);
     root_.appendChild(main);
     addBtn(bar, "clear", "Clear All");
-    bar.appendChild(h("span", { class: "pl-drawlbl" }, "Draw:"));
-    DRAW.forEach(function (k) { iconBtn(bar, k); });
+    var undoBtn = addBtn(bar, "undo", "", "pl-icon"), redoBtn = addBtn(bar, "redo", "", "pl-icon");
+    undoBtn.innerHTML = ICON.undo; redoBtn.innerHTML = ICON.redo;
+    undoBtn.setAttribute("aria-label", LABEL.undo); redoBtn.setAttribute("aria-label", LABEL.redo);
+    var drawTools = h("div", { class: "pl-draw" });
+    bar.appendChild(drawTools);
+    drawTools.appendChild(h("span", { class: "pl-drawlbl" }, "Draw:"));
+    DRAW.forEach(function (k) { iconBtn(drawTools, k); });
     addBtn(bar, "close", "Close polygon");
     var setBtn = addBtn(side, "settings", "", "pl-icon");
     setBtn.innerHTML = ICON.settings; setBtn.setAttribute("aria-label", LABEL.settings); setBtn.setAttribute("title", LABEL.settings);
     setBtn.setAttribute("aria-expanded", "false"); setBtn.setAttribute("aria-haspopup", "true");
     DRAW.forEach(function (k) { if (tools.indexOf(k) < 0) btn[k].hidden = true; });
-    if (!tools.length) { btn.clear.hidden = true; bar.querySelector(".pl-drawlbl").hidden = true; }
+    if (!tools.length) { btn.clear.hidden = drawTools.hidden = true; undoBtn.hidden = redoBtn.hidden = !usePaper; }
     if (!useSettings) { setBtn.hidden = true; }
     root_.appendChild(bar);
-    if (!embedded) root_.appendChild(h("p", { class: "pl-keys" }, "Keys: L line \u00B7 D dot \u00B7 P polygon \u00B7 E eraser \u00B7 T paper. With the paper on: M mark \u00B7 S slide \u00B7 R turn \u00B7 F flip \u00B7 Ctrl+Z undo \u00B7 Ctrl+Y redo."));
+    if (!embedded) root_.appendChild(h("p", { class: "pl-keys" }, "Keys: Ctrl+Z undo \u00B7 Ctrl+Y redo \u00B7 L line \u00B7 D dot \u00B7 P polygon \u00B7 E eraser \u00B7 T paper. With the paper on: M mark \u00B7 S slide \u00B7 R turn \u00B7 F flip."));
 
     /* settings menu: the grid size (the visible x and y range), a panel in the right sidebar: always shown when the screen is wide, an overlay that pops out of the gear when it is narrow */
     var cfg = h("div", { class: "pl-menu pl-cfg", role: "group", "aria-label": "Grid size", hidden: "" });
@@ -238,11 +243,8 @@
 
     var pbar = h("div", { class: "pl-bar pl-pbar", role: "toolbar", "aria-label": "Paper tools" });
     pbar.appendChild(h("p", { class: "pl-pbartitle" }, "Paper"));      // shown only when the toolbar is a card in the left sidebar (wide screens)
-    var phead = h("div", { class: "pl-phead" });                       // Paper title, Undo, Redo and the toggle share one row
+    var phead = h("div", { class: "pl-phead" });
     pbar.appendChild(phead); phead.appendChild(pbar.firstChild);
-    var undoBtn = addBtn(phead, "undo", "", "pl-icon"), redoBtn = addBtn(phead, "redo", "", "pl-icon");
-    undoBtn.innerHTML = ICON.undo; redoBtn.innerHTML = ICON.redo;
-    [[undoBtn, "undo"], [redoBtn, "redo"]].forEach(function (a) { a[0].setAttribute("aria-label", LABEL[a[1]]); a[0].setAttribute("title", LABEL[a[1]]); });
     var paperBtn = addBtn(phead, "paper", "", "pl-icon");               // the paper toggle sits with the paper tools; the other tools show only while the paper is on
     paperBtn.innerHTML = ICON.paper + '<span class="pl-togt">Off</span>'; paperBtn.setAttribute("aria-label", LABEL.paper); paperBtn.setAttribute("title", LABEL.paper);
     paperBtn.setAttribute("aria-pressed", "false");
@@ -410,41 +412,57 @@
       logMove({ kind: "slide", dx: dx, dy: dy });
       setStatus(moveText({ kind: "slide", dx: dx, dy: dy }) + ".");
     }
-    var folding = false, reduceMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: true };
+    var foldTarget = null, reduceMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: true };
     function foldAnim(T0, p, q, T1) {      // the paper folds over the line: it narrows to an edge, then opens out face down
       var t0 = null, dur = 650;
-      folding = true; S.T = T0;
+      foldTarget = T1; S.T = T0;
       function step(ts) {
+        if (foldTarget !== T1) return;    // the host already finished this fold
         if (t0 === null) t0 = ts;
         var k = Math.min(1, (ts - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
         S.T = k >= 1 ? T1 : compose(foldScale(p, q, Math.cos(Math.PI * e)), T0);
-        if (k >= 1) folding = false;
+        if (k >= 1) foldTarget = null;
         render();
         if (k < 1) requestAnimationFrame(step);
       }
       requestAnimationFrame(step);
     }
-    /* undo / redo of what happens on the paper: its position, the moves, the marks and the copied polygons */
-    function pkey() {
-      return JSON.stringify([S.T.map(function (n) { return Math.round(n * 1e6) / 1e6; }), S.moves, S.marks.map(function (m) { return [m[0], m[1], m.label]; }), S.outlines]);
+    /* One step can change both the drawing and the paper (image primes, renamed marks).
+       Keep only committed work, never the view, tool, pending corners or question data. */
+    function snapshot() {
+      var marks = S.marks.map(function (m) { return [m, m.label, m.primes]; });  // JSON omits named properties on arrays
+      return {
+        graph: JSON.stringify({ items: S.items, names: S.names, lblOff: S.lblOff }),
+        paper: JSON.stringify({ T: S.T, moves: S.moves, outlines: S.outlines, marks: marks })
+      };
     }
-    function copyMarks(list) { return list.map(function (m) { var c = m.slice(); c.label = m.label; c.primes = m.primes; return c; }); }
-    function pstate() {
-      return { T: S.T.slice(), moves: JSON.parse(JSON.stringify(S.moves)), outlines: JSON.parse(JSON.stringify(S.outlines)), marks: copyMarks(S.marks) };
-    }
-    var hist = [{ key: pkey(), st: pstate() }], hi = 0;
-    function track() {                                           // called on every draw: a change to the paper becomes a new step
-      if (folding || S.down || S.drag || S.turnLive) return;
-      var k = pkey();
-      if (k === hist[hi].key) return;
-      hist.length = hi + 1; hist.push({ key: k, st: pstate() });
+    var hist = [snapshot()], hi = 0;
+    function busy() { return !!(foldTarget || S.down || S.drag || S.pdrag || S.lbl); }
+    function hasDraft() { return !!(S.pending.length || S.flipFrom); }
+    function track() {
+      if (busy()) return;
+      var next = snapshot(), prev = hist[hi];
+      if (next.graph === prev.graph && next.paper === prev.paper) return;
+      hist.length = hi + 1; hist.push(next);
       if (hist.length > 200) hist.shift();
       hi = hist.length - 1;
     }
+    function restoreGraph() {
+      var g = JSON.parse(hist[hi].graph);
+      S.items = g.items; S.names = g.names; S.lblOff = g.lblOff;
+    }
     function goHist(i) {
-      var st = hist[i].st; hi = i;
-      S.T = st.T.slice(); S.moves = JSON.parse(JSON.stringify(st.moves)); S.outlines = JSON.parse(JSON.stringify(st.outlines)); S.marks = copyMarks(st.marks);
-      S.center = null; S.hAng = 0; S.flipFrom = null;
+      var draft = hasDraft();
+      cancelPending();
+      if (draft) { setStatus("Cancelled the unfinished step."); return; }
+      var paperStep = hist[hi].graph === hist[i].graph;
+      setStatus(i < hi ? "Undid the last step." : "Redid the step.");
+      hi = i;
+      restoreGraph();
+      var p = JSON.parse(hist[hi].paper);
+      S.T = p.T; S.moves = p.moves; S.outlines = p.outlines;
+      S.marks = p.marks.map(function (row) { var m = row[0]; m.label = row[1]; m.primes = row[2]; return m; });
+      if (paperStep) { S.paper = true; S.center = null; S.hAng = 0; }
     }
     function foldOver(p, q) {
       if (p[0] === q[0] && p[1] === q[1]) { setStatus("Pick two different points."); return; }
@@ -529,7 +547,7 @@
       S.marks.forEach(function (m) { image[nk(cur(m))] = m; });
       function nameImage(q) {                                     // a new image point gets A', then A'' the next time; a spot that already has a name keeps it
         var m = image[nk(q)];
-        if (m && !S.names[nk(q)]) { S.names[nk(q)] = m.label + new Array(m.primes + 2).join("'"); primed.push(m); }
+        if (useNames && m && !S.names[nk(q)]) { S.names[nk(q)] = m.label + new Array(m.primes + 2).join("'"); primed.push(m); }
       }
       S.outlines.forEach(function (o) {
         var pts = o.pts.map(function (c) { var g = apply(S.T, c); return [num(g[0]), num(g[1])]; });
@@ -815,10 +833,18 @@
       Array.prototype.forEach.call(pbar.querySelectorAll("button"), function (b) { if (b !== paperBtn) b.hidden = !S.paper; });
       root_.classList.toggle("pl-locked", S.locked);
       Array.prototype.forEach.call(root_.querySelectorAll("button"), function (b) { if (S.locked) b.setAttribute("data-locked", ""); else b.removeAttribute("data-locked"); });
+      var focused = document.activeElement, draft = hasDraft();
       btn.close.hidden = !(S.tool === "polygon" && S.pending.length >= 3);
       btn.ccw.hidden = btn.cw.hidden = !(S.paper && S.tool === "turn" && S.center);
       btn.clear.disabled = !S.items.length && !S.pending.length;
-      undoBtn.disabled = hi <= 0; redoBtn.disabled = hi >= hist.length - 1;
+      undoBtn.disabled = S.locked || !!foldTarget || (!draft && hi === 0);
+      redoBtn.disabled = S.locked || !!foldTarget || draft || hi === hist.length - 1;
+      // A disabled button drops focus to the page, losing the next shortcut in a pageKeys:false embed.
+      if (!S.locked && !foldTarget) {
+        if (focused === btn.close && btn.close.hidden) btn.polygon.focus({ preventScroll: true });
+        if (focused === undoBtn && undoBtn.disabled && !redoBtn.disabled) redoBtn.focus({ preventScroll: true });
+        if ((focused === redoBtn || focused === btn.clear) && focused.disabled && !undoBtn.disabled) undoBtn.focus({ preventScroll: true });
+      }
       btn.reset.disabled = !S.moves.length && !S.center;
       btn.clearmarks.disabled = !S.marks.length;
       btn.togrid.disabled = !S.marks.length;
@@ -870,17 +896,17 @@
     }
 
     /* ---- naming points ---- */
-    var lastTap = { k: "", t: 0 };
+    var lastTap = { k: "", t: 0 }, finishLabel = null;
     function editLabel(k) {
       var tx = svg.querySelector('.pl-plbl[data-k="' + k + '"]'), old = S.names[k];
-      if (!tx || old === undefined) return;
+      if (S.locked || !tx || old === undefined) return;
       var r = tx.getBoundingClientRect(), hr = svgHolder.getBoundingClientRect(), done = false;
       var inp = h("input", { type: "text", class: "pl-lblinput", "aria-label": "Point name", maxlength: "8" });
       inp.value = old;
       inp.style.left = (r.left + r.width / 2 - hr.left - 34) + "px"; inp.style.top = (r.top + r.height / 2 - hr.top - 17) + "px";
-      svgHolder.appendChild(inp); inp.focus(); inp.select();
+      svgHolder.appendChild(inp); inp.focus(); inp.select(); finishLabel = finish;
       function finish(save) {
-        if (done) return; done = true;
+        if (done) return; done = true; finishLabel = null;
         var v = inp.value.trim();
         inp.remove();
         if (save && v && v !== old) {
@@ -888,12 +914,13 @@
           S.marks.forEach(function (m) { if (m.label === old) m.label = v; });   // an image of this point keeps following its name
           setStatus("Renamed " + old + " to " + v + ".");
         }
-        render();
+        if (save) render();
       }
       inp.addEventListener("keydown", function (e) {
         e.stopPropagation();
-        if (e.key === "Enter") { e.preventDefault(); finish(true); }
-        else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+        if (e.key === "Enter" || e.key === "Escape") {
+          e.preventDefault(); finish(e.key === "Enter"); svg.focus({ preventScroll: true });
+        }
       });
       inp.addEventListener("blur", function () { finish(true); });
     }
@@ -914,10 +941,11 @@
       return true;
     }
     svg.addEventListener("pointerdown", function (e) {
-      if (e.button > 0 || folding || S.locked) return;
+      if (e.button > 0 || S.locked || busy()) return;
       S.kbOn = false;
       var d = toDraw(e);
       if (picks.length && pickAt(d)) { e.preventDefault(); render(); return; }
+      svg.focus({ preventScroll: true });
       try { svg.setPointerCapture(e.pointerId); } catch (x) { /* synthetic pointers */ }
       var lt = e.target.closest && e.target.closest(".pl-plbl");
       if (!lt) lastTap = { k: "", t: 0 };
@@ -946,15 +974,21 @@
           var dd = Math.hypot(d[0] - X(it.pts[0][0]), d[1] - Y(it.pts[0][1]));
           if (dd <= gd) { gd = dd; grab = it; }
         });
-        if (grab) { S.pdrag = grab; setStatus(""); e.preventDefault(); return; }
+        if (grab) { S.pdrag = { item: grab, start: grab.pts[0] }; setStatus(""); e.preventDefault(); return; }
       }
       if (!S.paper && PAPER.indexOf(S.tool) >= 0) return;
       S.down = true; S.preview = snapPt(d); render();
     });
     svg.addEventListener("pointermove", function (e) {
       var d = toDraw(e);
-      if (S.pdrag) { if (movePoint(S.pdrag, snapPt(d))) render(); return; }
-      if (S.lbl) { S.lblOff[S.lbl.k] = [S.lbl.o[0] + d[0] - S.lbl.x, S.lbl.o[1] + d[1] - S.lbl.y]; render(); return; }
+      if (S.pdrag) { if (movePoint(S.pdrag.item, snapPt(d))) render(); return; }
+      if (S.lbl) {
+        S.lbl.moved = true;
+        var offset = [S.lbl.o[0] + (d[0] - S.lbl.x), S.lbl.o[1] + (d[1] - S.lbl.y)];
+        if (offset[0] || offset[1]) S.lblOff[S.lbl.k] = offset;
+        else delete S.lblOff[S.lbl.k];
+        render(); return;
+      }
       if (S.drag && S.drag.type === "slide") {
         var p = toData(d), st = S.snap;
         var dx = num(Math.round((p[0] - S.drag.p0[0]) / st) * st), dy = num(Math.round((p[1] - S.drag.p0[1]) / st) * st);
@@ -976,8 +1010,13 @@
 
     });
     function endPointer(e, cancelled) {
-      if (S.lbl) { S.lbl = null; return; }
-      if (S.pdrag) { S.pdrag = null; return; }
+      // Leave the same SVG text under the pointer for the second click of a double-click.
+      if (S.lbl && !S.lbl.moved) { S.lbl = null; return; }
+      if (S.lbl || S.pdrag) {
+        if (cancelled || (S.pdrag && nk(S.pdrag.start) === nk(S.pdrag.item.pts[0]))) restoreGraph();
+        S.lbl = S.pdrag = null;
+        render(); return;
+      }
       var d = toDraw(e);
       if (S.drag) {
         var dr = S.drag; S.drag = null;
@@ -1007,7 +1046,7 @@
     svg.addEventListener("blur", function () { setKb(false); });
     svg.addEventListener("keydown", function (e) {
       var k = e.key, st = S.snap;
-      if (folding || S.locked) return;
+      if (S.locked || busy()) return;
       if (k === "Escape") { cancelPending(); setStatus(""); setKb(false); render(); return; }
       if (toolKey(e)) { e.stopPropagation(); return; }
       if (!kbEntered) return;                                     // focused by a click: the keys belong to the host page, not the keyboard cursor
@@ -1058,12 +1097,12 @@
       b.setAttribute("title", name + " (" + KEYS[k] + ")");
       b.setAttribute("aria-label", name);
     });
-    undoBtn.setAttribute("title", "Undo (Ctrl+Z)"); undoBtn.setAttribute("aria-keyshortcuts", "Control+Z");
-    redoBtn.setAttribute("title", "Redo (Ctrl+Y)"); redoBtn.setAttribute("aria-keyshortcuts", "Control+Y");
+    undoBtn.setAttribute("title", "Undo (Ctrl+Z)"); undoBtn.setAttribute("aria-keyshortcuts", "Control+Z Meta+Z");
+    redoBtn.setAttribute("title", "Redo (Ctrl+Y or Ctrl+Shift+Z)"); redoBtn.setAttribute("aria-keyshortcuts", "Control+Y Control+Shift+Z Meta+Shift+Z");
     var byKey = {}; Object.keys(KEYS).forEach(function (k) { byKey[KEYS[k].toLowerCase()] = k; });
     function toolKey(e) {                                         // tool shortcuts work from the grid or any button, never while typing in a box
       var t = e.target, tag = t && t.tagName, k = e.key.length === 1 ? e.key.toLowerCase() : "", want = null;
-      if (folding || S.locked || e.defaultPrevented || e.altKey || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return false;
+      if (S.locked || busy() || e.defaultPrevented || e.altKey || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return false;
       if (e.ctrlKey || e.metaKey) { if (k === "z") want = e.shiftKey ? "redo" : "undo"; else if (k === "y") want = "redo"; }
       else if (!e.shiftKey) want = byKey[k] || null;
       var b = want && btn[want];
@@ -1091,17 +1130,17 @@
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (wide.matches) return; toggleSettings(false); setBtn.focus(); return; } if (e.key === "Enter" && e.target.closest && e.target.closest("input")) { e.preventDefault(); applyGrid(); render(); } });
     function onBtn(e) {
       var b = e.target.closest && e.target.closest("button[data-key]");
-      if (!b || b.disabled || folding || S.locked) return;
+      if (!b || b.disabled || S.locked || busy()) return;
       var k = b.getAttribute("data-key");
       if (DRAW.indexOf(k) >= 0 || (PAPER.indexOf(k) >= 0)) { selectTool(k); return; }
       if (k === "clear") { S.items = []; S.names = {}; S.lblOff = {}; cancelPending(); setStatus(""); }
       else if (k === "paper") {
         S.paper = !S.paper;
-        if (!S.paper && PAPER.indexOf(S.tool) >= 0) S.tool = "line";
+        if (!S.paper && PAPER.indexOf(S.tool) >= 0) S.tool = tools[0] || "none";
         cancelPending(); setStatus(S.paper ? "Blank paper is on the grid. Mark points on it to copy them." : "");
-      } else if (k === "undo") { if (hi > 0) { goHist(hi - 1); setStatus("Undid the last step on the paper."); }
-      } else if (k === "redo") { if (hi < hist.length - 1) { goHist(hi + 1); setStatus("Redid the step."); }
-      } else if (k === "reset") { S.T = I.slice(); S.moves = []; S.center = null; S.hAng = 0; S.flipFrom = null; setStatus("Paper reset."); }
+      } else if (k === "undo") goHist(hi - 1);
+      else if (k === "redo") goHist(hi + 1);
+      else if (k === "reset") { S.T = I.slice(); S.moves = []; S.center = null; S.hAng = 0; S.flipFrom = null; setStatus("Paper reset."); }
       else if (k === "close") closePolygon();
       else if (k === "settings") toggleSettings(cfg.hidden);
       else if (k === "togrid") markImageOnGrid();
@@ -1117,21 +1156,32 @@
       render();
     }
 
+    function endInteraction() {
+      if (finishLabel) finishLabel(false);
+      lastTap = { k: "", t: 0 };
+      if (foldTarget) { S.T = foldTarget; foldTarget = null; }
+      if (S.drag) S.T = S.drag.T0;
+      S.down = false; S.drag = S.turnLive = S.pdrag = S.lbl = null;
+      cancelPending();
+    }
     render();
     return {
       host: host,
       state: function () { return { items: itemsOut() }; },
       set: function (items) {                                    // replace the student's items (the app's own copy, e.g. what was typed); no onChange
-        S.items = []; S.names = {}; S.lblOff = {}; cancelPending();
+        endInteraction();
+        S.items = []; S.names = {}; S.lblOff = {}; setStatus("");
         (items || []).forEach(function (it) {
           if (!it || DRAW.indexOf(it.kind) < 0 || it.kind === "erase" || !Array.isArray(it.pts)) return;
           var pts = it.pts.filter(function (q) { return Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]); }).map(function (q) { return [num(+q[0]), num(+q[1])]; });
           if (pts.length) addItem(it.kind, pts);
         });
+        pruneNames();
+        hist = [snapshot()]; hi = 0;
         lastSig = JSON.stringify(itemsOut());
         render();
       },
-      lock: function (done) { S.locked = !!done; S.down = false; S.drag = null; S.pdrag = null; cancelPending(); render(); },
+      lock: function (done) { S.locked = !!done; endInteraction(); render(); },
       setPick: function (pid) { S.picked = pid == null ? null : pid; render(); },
       destroy: function () {
         document.removeEventListener("keydown", pageKey); document.removeEventListener("click", outsideClick);

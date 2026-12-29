@@ -53,6 +53,10 @@ Works with a mouse, touch and keyboard, in light and dark themes, and respects r
 empty and nothing is pre-drawn: the student plots every figure.
 
 - **Draw:** Line, Dot, Polygon and Eraser, plus Clear All. Clicks snap to grid points.
+- **Undo and Redo** beside Clear All step through drawing and paper changes in order. Undo cancels an unfinished
+  line, polygon or mirror first. Each completed shape, drag, rename, erasure, Clear All or image copied from the
+  paper takes one step. Stepping through a paper move brings the sheet back into view. Use Ctrl+Z to undo and
+  Ctrl+Y or Ctrl+Shift+Z to redo (on Mac, Cmd+Z and Cmd+Shift+Z).
 - **Paper** (the sheet-with-a-dog-ear button): turn it on, then mark points on it (click a grid crossing or a corner; click a polygon's edge to copy the
   whole polygon), and slide, turn or flip the paper. The paper's table and the list of moves stay under the grid.
 - **Mark image on grid:** after moving the paper, copies where its marks are now onto the grid as polygons and dots.
@@ -89,6 +93,10 @@ var h = Plotter.mount(el, {
 });
 h.state(); h.set(items); h.lock(true); h.setPick("a"); h.destroy();   // Plotter.api === 1; loading plotter.js twice is a no-op
 ```
+
+Each grid keeps its own history. Undo and Redo call `onChange` only when the student's items change.
+`h.set(items)` silently replaces those items and starts a fresh history with the current paper.
+`h.lock(true)` blocks Undo and Redo until the grid is unlocked.
 
 Pass `scales` to use independent x and y scales with decimal bounds or spans above 60 units. The ranges still go in
 `xr` and `yr` as increasing pairs of finite numbers. For a display-only relative-frequency histogram, use:

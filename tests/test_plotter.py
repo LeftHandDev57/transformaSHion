@@ -213,8 +213,8 @@ def test_erase_removes_one_item_and_clear_all_removes_the_rest(grid):
 def test_toolbar_matches_the_myopenmath_layout(grid):
     pg = grid.pg
     row = pg.locator("[aria-label='Drawing tools']")
-    texts = row.evaluate("e => [...e.children].map(c => c.getAttribute('aria-label') || c.textContent.trim())")
-    assert texts == ["Clear All", "Draw:", "Line", "Dot", "Polygon", "Eraser", "Close polygon"]
+    texts = row.locator("button, .pl-drawlbl").evaluate_all("els => els.map(c => c.getAttribute('aria-label') || c.textContent.trim())")
+    assert texts == ["Clear All", "Undo", "Redo", "Draw:", "Line", "Dot", "Polygon", "Eraser", "Close polygon"]
     side = pg.evaluate("() => { const g = document.querySelector('.pl-side button[data-key=settings]').getBoundingClientRect(), s = document.querySelector('.pl-svg').getBoundingClientRect(); return g.left >= s.right; }")
     assert side                                                        # Settings is the one button in the right sidebar, beside the grid
     below = pg.evaluate("() => document.querySelector('.pl-bar').getBoundingClientRect().top >= document.querySelector('.pl-svg').getBoundingClientRect().bottom")
@@ -227,8 +227,8 @@ def test_toolbar_matches_the_myopenmath_layout(grid):
     assert pg.locator("button[data-key=mark]").count() == 1 and not pg.locator("button[data-key=mark]").is_visible()
     pg.get_by_role("button", name="Paper", exact=True).click()
     names = pg.locator("[aria-label='Paper tools'] button:visible").evaluate_all("els => els.map(e => e.getAttribute('aria-label') || e.textContent.trim())")
-    assert names[:3] == ["Undo", "Redo", "Paper"] and names[3:7] == ["Mark on paper", "Slide", "Turn", "Flip"] and "Reset paper" in names   # the toggle sits with the paper tools
-    assert pg.locator(".pl-icon svg").count() == 8                     # icon buttons with an svg each: four tools, the paper and settings
+    assert names[:5] == ["Paper", "Mark on paper", "Slide", "Turn", "Flip"] and "Reset paper" in names
+    assert pg.locator(".pl-icon svg").count() == 8                     # four tools, undo, redo, paper and settings
 
 
 def test_line_anchors_are_small_squares_and_dots_are_circles(grid):
@@ -358,6 +358,10 @@ def test_reset_puts_the_paper_back_but_keeps_the_marks(grid):
     grid.pg.get_by_role("button", name="Reset paper").click()
     assert near(grid.marks(), [(1, 2)])
     assert grid.moves() == [] and grid.pg.locator(".pl-sheet").get_attribute("data-side") == "front"
+    grid.tool("Undo")
+    assert near(grid.marks(), [(-5, 6)]) and len(grid.moves()) == 2
+    grid.tool("Redo")
+    assert near(grid.marks(), [(1, 2)]) and grid.moves() == []
 
 
 def test_the_readout_never_says_which_move_is_right(grid):
@@ -444,6 +448,7 @@ def test_a_preset_without_a_target_has_no_check_button(browser, site):
 
 def test_the_hidden_target_is_never_in_the_page(chk):
     _flip_marks_over_the_y_axis(chk)
+    chk.tool("Clear All"); chk.tool("Undo"); chk.tool("Redo"); chk.tool("Undo")
     for _ in range(2):
         chk.pg.get_by_role("button", name="Check").click()
     html = chk.pg.evaluate("() => document.getElementById('host').outerHTML")   # the DOM; the target lives only in script memory
@@ -473,6 +478,8 @@ def test_320px_has_no_horizontal_overflow_and_44px_targets(browser, site, theme)
     pg = browser.new_page(reduced_motion="reduce", viewport={"width": 320, "height": 700}, has_touch=True)
     pg.goto(site + f"/raw.html?theme={theme}&p=chk")
     pg.wait_for_selector("svg.pl-svg")
+    row = pg.locator("[aria-label='Drawing tools'] button:visible").evaluate_all("bs => bs.map(b => b.getBoundingClientRect().top)")
+    assert len(row) == 7 and row[0] == row[1] == row[2] and len(set(row)) == 2
     pg.get_by_role("button", name="Paper", exact=True).click()
     pg.get_by_role("button", name="Turn", exact=True).click()
     pg.locator("button[data-key=settings]").click()                      # the open settings menu must fit too
@@ -523,6 +530,17 @@ def test_mark_image_on_grid_copies_the_moved_polygon_and_dots(grid):
     img.click()                                                          # a second press adds nothing
     assert sorted(grid.items()) == got
     assert "already" in grid.status()
+    labels = grid.pg.locator(".pl-plbl").all_text_contents()
+    grid.tool("Undo")                                                    # the whole image in one step
+    assert grid.items() == [("polygon", "1,2;4,2;1,6")]
+    assert len(grid.moves()) == 1 and len(grid.marks()) == 4
+    grid.tool("Paper")                                                   # hide the sheet between steps
+    grid.tool("Undo")
+    assert grid.moves() == [] and len(grid.marks()) == 4
+    grid.tool("Redo"); grid.tool("Redo")
+    assert sorted(grid.items()) == got and grid.pg.locator(".pl-plbl").all_text_contents() == labels
+    grid.tool("Undo"); img.click()
+    assert grid.pg.locator(".pl-plbl").all_text_contents() == labels    # undo also rewound the prime counts
 
 
 def test_mark_image_on_grid_needs_a_mark(grid):
@@ -698,6 +716,74 @@ def test_flip_folds_the_paper_over_with_a_short_animation(browser, site):
     pg.close()
 
 
+def test_graph_history_restores_whole_shapes_and_their_order(grid):
+    grid.tool("Dot"); grid.click(-5, 3)
+    grid.tool("Line"); grid.click(0, -2); grid.click(1, -2)
+    grid.tool("Polygon"); grid.click(1, 1); grid.click(5, 1); grid.click(1, 5)
+    grid.tool("Close polygon")
+    drawn = [("point", "-5,3"), ("line", "0,-2;1,-2"), ("polygon", "1,1;5,1;1,5")]
+    assert grid.items() == drawn
+    grid.tool("Eraser"); grid.click(2, -2)
+    grid.tool("Clear All")
+    assert grid.items() == []
+    grid.tool("Undo")
+    assert grid.items() == drawn[::2]
+    grid.tool("Undo")
+    assert grid.items() == drawn
+    for n in (2, 1, 0):
+        grid.pg.keyboard.press("Control+z")
+        assert grid.items() == drawn[:n] and not grid.pg.locator(".pl-pend").count()
+    assert grid.pg.locator("[data-key=undo]").is_disabled()
+    for items in (drawn[:1], drawn[:2], drawn, drawn[::2], []):
+        grid.pg.keyboard.press("Control+y")
+        assert grid.items() == items
+
+
+def test_keyboard_undo_cancels_drafts_and_only_commits_drop_redo(grid):
+    press = grid.pg.keyboard.press
+    grid.svg.focus()
+    for key in ("d", "Enter", "ArrowRight", "ArrowRight", "Enter", "Control+z"):
+        press(key)
+    for tool in ("l", "p"):
+        press(tool); press("Enter"); press("ArrowUp"); press("Control+z")
+        assert grid.items() == [("point", "0,0")] and not grid.pg.locator(".pl-pend").count()
+    press("e"); press("Enter")                                          # erase empty space
+    press("Control+Shift+z")
+    assert grid.items() == [("point", "0,0"), ("point", "2,0")]
+    press("Meta+z")
+    assert grid.items() == [("point", "0,0")]
+    press("Meta+Shift+z")
+    assert grid.items() == [("point", "0,0"), ("point", "2,0")]
+    press("Control+z")
+    press("d"); press("Enter")
+    assert grid.items() == [("point", "0,0"), ("point", "2,2")]
+    assert grid.pg.locator("[data-key=redo]").is_disabled()
+    assert grid.svg.evaluate("e => document.activeElement === e")
+
+
+def test_cancelled_drag_and_grid_settings_keep_redo(grid):
+    pg = grid.pg
+    grid.tool("Dot"); grid.click(-4, 1); grid.click(4, 1)
+    grid.tool("Undo")
+    pg.mouse.move(*grid.at(-4, 1)); pg.mouse.down()
+    pg.mouse.move(*grid.at(0, 1), steps=5)
+    pg.keyboard.press("Control+z")
+    assert grid.items() == [("point", "0,1")]                           # shortcuts wait for release
+    grid.svg.dispatch_event("pointercancel")
+    pg.mouse.up()
+    assert grid.items() == [("point", "-4,1")]
+    grid.tool("Settings")
+    field = pg.locator("[data-cfg=x1]")
+    field.select_text(); pg.keyboard.type("15"); field.press("Control+z")
+    assert field.input_value() == "10" and grid.items() == [("point", "-4,1")]
+    field.fill("15"); grid.tool("Set grid")
+    assert grid.svg.get_attribute("data-xmax") == "15"
+    grid.tool("Reset grid")
+    grid.tool("Redo")
+    assert grid.svg.get_attribute("data-xmax") == "10"
+    assert grid.items() == [("point", "-4,1"), ("point", "4,1")]
+
+
 def test_undo_and_redo_step_through_what_happened_on_the_paper(grid):
     pg = grid.pg
     pg.get_by_role("button", name="Paper", exact=True).click()
@@ -722,6 +808,8 @@ def test_a_point_name_can_be_renamed_with_a_double_click_and_dragged_around(grid
     lab.dblclick()
     box = pg.locator(".pl-lblinput")
     assert box.is_visible() and box.input_value() == "A"
+    box.press("P"); box.press("Control+z")
+    assert box.input_value() == "A" and grid.items() == [("point", "2,2")]
     box.fill("P"); box.press("Enter")
     assert lab.text_content() == "P" and pg.locator(".pl-lblinput").count() == 0
     lab.dblclick(); pg.locator(".pl-lblinput").fill("Z"); pg.keyboard.press("Escape")
@@ -732,6 +820,17 @@ def test_a_point_name_can_be_renamed_with_a_double_click_and_dragged_around(grid
     after = lab.bounding_box()
     assert abs(after["x"] - before["x"] - 60) < 2 and abs(after["y"] - before["y"] - 40) < 2   # it follows the pointer
     assert len(pg.locator(".pl-item").all()) == 1                          # and the drag did not plot a new point
+    grid.drag((2, 2), (5, -3))
+    grid.tool("Clear All"); grid.tool("Undo")
+    assert grid.items() == [("point", "5,-3")] and lab.text_content() == "P"
+    grid.tool("Undo")
+    assert grid.items() == [("point", "2,2")] and lab.bounding_box() == after
+    grid.tool("Undo")
+    assert lab.bounding_box() == before
+    grid.tool("Undo")
+    assert lab.text_content() == "A"
+    grid.tool("Redo"); grid.tool("Redo")
+    assert lab.text_content() == "P" and lab.bounding_box() == after
 
 
 def test_a_deleted_name_is_reused_and_a_dot_can_be_dragged_with_the_dot_tool(grid):
